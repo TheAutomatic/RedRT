@@ -28,6 +28,7 @@ struct Wave32Profile {
     std::string profile_id;
     std::string source_path;
     std::string backend;
+    std::string driver_family = "amd_proprietary";
     std::string driver_min_version;
     std::string driver_max_version;
     std::vector<std::string> contract_prerequisites;
@@ -72,7 +73,13 @@ struct PhysDevCaps {
     bool compute_full_subgroups = false;
     bool has_subgroup_size_control_ext = false;
     bool wave32_eligible = false;
+    VkDriverId driver_id{};
+    DriverVersion driver_version{};
+    bool driver_version_known = false;
 };
+
+void ReadVulkanDriverVersion(const VkPhysicalDeviceDriverProperties& props, PhysDevCaps& caps) noexcept;
+bool IsDriverInProfileRange(const Wave32Profile& profile, const PhysDevCaps& caps) noexcept;
 
 // Per-logical-device Wave32 state bound strictly from its parent (VkInstance, VkPhysicalDevice).
 struct DeviceWave32State {

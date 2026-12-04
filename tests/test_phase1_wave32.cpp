@@ -100,6 +100,8 @@ std::string ReadWholeFile(const std::string& path) {
 struct MockPhysConfig {
     uint32_t api_version = VK_API_VERSION_1_3;
     uint32_t vendor_id = 0x10DEu;  // Deliberately spoofed NVIDIA vendorID (OptiScaler immunity!)
+    VkDriverId driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;
+    const char* driver_info = "26.10.0";
     uint32_t real_subgroup_size = 64;
     uint32_t min_subgroup_size = 32;
     uint32_t max_subgroup_size = 64;
@@ -201,7 +203,11 @@ VKAPI_ATTR void VKAPI_CALL P1GetPhysProps2(VkPhysicalDevice phys, VkPhysicalDevi
 
     auto* cur = static_cast<VkBaseOutStructure*>(pProps->pNext);
     while (cur) {
-        if (cur->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES) {
+        if (cur->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
+            auto* driver = reinterpret_cast<VkPhysicalDeviceDriverProperties*>(cur);
+            driver->driverID = cfg.driver_id;
+            std::strncpy(driver->driverInfo, cfg.driver_info, sizeof(driver->driverInfo) - 1);
+        } else if (cur->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES) {
             auto* sg = reinterpret_cast<VkPhysicalDeviceSubgroupProperties*>(cur);
             sg->subgroupSize = cfg.real_subgroup_size;
             sg->supportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -743,6 +749,42 @@ RDNA4_TEST(Phase1_RealOpenRRSpvCorpusZeroHitsZeroBrokenPromise) {
 // -----------------------------------------------------------------------------
 // 6. All 4 Broken-Promise Scenarios + Marker File + Spec-Legal VkResult + Host Survival
 // -----------------------------------------------------------------------------
+
+RDNA4_TEST(Phase1_Wave32ReportingRequiresCompatibleDriver) {
+    struct Case {
+        VkDriverId id;
+        const char* version;
+        uint32_t subgroup_size;
+        const char* family = "amd_proprietary";
+    };
+    for (const auto& test : {Case{VK_DRIVER_ID_AMD_PROPRIETARY, "27.99.100", 64},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.9.99", 64},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "unknown", 64},
+                             Case{VK_DRIVER_ID_MESA_RADV, "Mesa 26.10.0", 64},
+                             Case{VK_DRIVER_ID_MESA_RADV, "Mesa 26.10.0", 32, "mesa_radv"},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.10.0", 32},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "27.99.99", 32}}) {
+        ResetLayerStateForTests();
+        g_p1.Init();
+        g_p1.phys_cfg[0].driver_id = test.id;
+        g_p1.phys_cfg[0].driver_info = test.version;
+        Wave32Profile profile = MakeTestWave32Profile();
+        profile.driver_family = test.family;
+        profile.driver_min_version = "26.10.0";
+        profile.driver_max_version = "27.99.99";
+        SetTestProfileOverrideForTests(profile);
+        VkInstance inst = CreateMockInstance(VK_API_VERSION_1_3);
+        auto get_props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties2"));
+        VkPhysicalDeviceSubgroupProperties sg{};
+        sg.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+        VkPhysicalDeviceProperties2 p2{};
+        p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        p2.pNext = &sg;
+        get_props2(g_p1.Phys(0), &p2);
+        EXPECT_EQ(sg.subgroupSize, test.subgroup_size);
+    }
+}
 
 RDNA4_TEST(Phase1_FirstPropertiesQueryAfterDeviceCreationDoesNotSpoof) {
     ResetLayerStateForTests();

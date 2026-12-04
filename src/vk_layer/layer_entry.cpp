@@ -757,7 +757,8 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
 
     caps.effective_api_version = ComputeEffectiveApiVersion(app_ver, caps.phys_api_version);
 
-    // 2. Check physical device exposed extensions for VK_EXT_subgroup_size_control.
+    // 2. Check physical device extensions needed for capability queries.
+    bool has_driver_properties_ext = false;
     if (inst_table.EnumerateDeviceExtensionProperties) {
         uint32_t ext_count = 0;
         if (inst_table.EnumerateDeviceExtensionProperties(phys, nullptr, &ext_count, nullptr) ==
@@ -770,7 +771,9 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
                     if (std::strcmp(exts[i].extensionName,
                                     VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME) == 0) {
                         caps.has_subgroup_size_control_ext = true;
-                        break;
+                    } else if (std::strcmp(exts[i].extensionName,
+                                           VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME) == 0) {
+                        has_driver_properties_ext = true;
                     }
                 }
             }
@@ -793,6 +796,8 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
 
         VkPhysicalDeviceSubgroupSizeControlProperties ssc_props{};
         ssc_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
+        VkPhysicalDeviceDriverProperties driver_props{};
+        driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
 
         if (eff_ge_11) {
             p2.pNext = &sg_props;
@@ -803,7 +808,12 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
             p2.pNext = &ssc_props;
         }
 
+        if (caps.effective_api_version >= VK_API_VERSION_1_2 || has_driver_properties_ext) {
+            driver_props.pNext = p2.pNext;
+            p2.pNext = &driver_props;
+        }
         props2_fn(phys, &p2);
+        ReadVulkanDriverVersion(driver_props, caps);
         if (p2.properties.apiVersion != 0) {
             caps.phys_api_version = p2.properties.apiVersion;
             caps.effective_api_version = ComputeEffectiveApiVersion(app_ver, caps.phys_api_version);
@@ -971,7 +981,8 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
 
     const PhysDevCaps caps = ProbeAndCachePhysicalDeviceCaps(table, physicalDevice);
     bool first_time = false;
-    if (!caps.wave32_eligible || !TryPromiseWave32(table.instance, physicalDevice, first_time)) {
+    if (!caps.wave32_eligible || !IsDriverInProfileRange(*profile, caps) ||
+        !TryPromiseWave32(table.instance, physicalDevice, first_time)) {
         return;
     }
 
@@ -1238,11 +1249,11 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
 
     const VkDeviceCreateInfo* submitted_ci = pCreateInfo;
     DeviceCreateRewritePlan plan;
-    PhysDevCaps caps{};
+    const PhysDevCaps caps = have_inst && profile && profile->enabled
+        ? ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice) : PhysDevCaps{};
     bool used_wave32_plan = false;
 
     if (phys_promised) {
-        caps = ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice);
         plan = PrepareDeviceCreateInfoForWave32(pCreateInfo, caps, caps.effective_api_version);
 
         if (plan.status == DeviceCreateRewriteStatus::kUnknownPrefix) {
@@ -1267,8 +1278,8 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
                !profile->report_subgroup_size_32) {
         // Non-promised opt-in profile (e.g., future SHA-256 override without spoof):
         // best-effort safe passthrough on conflict (NEVER triggers FATAL_PROMISE_BROKEN).
-        caps = ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice);
-        if (caps.subgroup_size_control && caps.compute_full_subgroups) {
+        if (IsDriverInProfileRange(*profile, caps) &&
+            caps.subgroup_size_control && caps.compute_full_subgroups) {
             plan = PrepareDeviceCreateInfoForWave32(pCreateInfo, caps, caps.effective_api_version);
             if (plan.status == DeviceCreateRewriteStatus::kIdempotentNoCopy ||
                 plan.status == DeviceCreateRewriteStatus::kModified) {
@@ -1657,6 +1668,7 @@ LayerCreateComputePipelines(VkDevice device,
     const bool diag_active = IsDiagTelemetryActive();
     const bool run_wave32_planner =
         !audit_only && profile.has_value() && profile->enabled &&
+        IsDriverInProfileRange(*profile, table.wave32.phys_caps) &&
         (table.wave32.device_promised_wave32 || !profile->shader_overrides.empty());
 
     if (!run_wave32_planner) {

@@ -158,6 +158,7 @@ Wave32Profile ConvertLoadedProfileToWave32Profile(const LoadedProfile& loaded) {
     p.profile_id = loaded.profile_id;
     p.source_path = loaded.source_path;
     p.backend = loaded.backend;
+    p.driver_family = loaded.driver_family;
     p.driver_min_version = loaded.driver_min_version;
     p.driver_max_version = loaded.driver_max_version;
     p.contract_prerequisites = loaded.contract_prerequisites;
@@ -257,6 +258,42 @@ bool IsApiVersionAtLeast13(uint32_t api_version) noexcept {
     const uint32_t maj = VK_API_VERSION_MAJOR(effective);
     const uint32_t min = VK_API_VERSION_MINOR(effective);
     return (maj > 1u) || (maj == 1u && min >= 3u);
+}
+
+void ReadVulkanDriverVersion(const VkPhysicalDeviceDriverProperties& props, PhysDevCaps& caps) noexcept {
+    caps.driver_id = props.driverID;
+    std::string_view info(props.driverInfo);
+    if (props.driverID == VK_DRIVER_ID_MESA_RADV && info.substr(0, 5) == "Mesa ") {
+        info.remove_prefix(5);
+        info = info.substr(0, info.find(' '));
+    } else if (props.driverID == VK_DRIVER_ID_AMD_PROPRIETARY) {
+        constexpr std::string_view prefix = "AMD Adrenalin ";
+        if (info.substr(0, prefix.size()) == prefix) {
+            info.remove_prefix(prefix.size());
+        }
+    } else {
+        return;
+    }
+    caps.driver_version_known = ParseDriverVersion(info, caps.driver_version);
+}
+
+bool IsDriverInProfileRange(const Wave32Profile& profile, const PhysDevCaps& caps) noexcept {
+    if (profile.driver_min_version.empty() && profile.driver_max_version.empty()) {
+        return true;
+    }
+    const VkDriverId expected = profile.driver_family == "mesa_radv"
+        ? VK_DRIVER_ID_MESA_RADV : VK_DRIVER_ID_AMD_PROPRIETARY;
+    if (caps.driver_id != expected || !caps.driver_version_known) {
+        return false;
+    }
+    const auto& actual = caps.driver_version;
+    DriverVersion bound{};
+    if (!profile.driver_min_version.empty() &&
+        (!ParseDriverVersion(profile.driver_min_version, bound) || actual < bound)) {
+        return false;
+    }
+    return profile.driver_max_version.empty() ||
+           (ParseDriverVersion(profile.driver_max_version, bound) && actual <= bound);
 }
 
 bool IsPhysDevWave32Eligible(const PhysDevCaps& caps) noexcept {

@@ -2,8 +2,10 @@
 
 #include "common/process_guard.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rdna4 {
@@ -31,6 +33,7 @@ struct LoadedProfile {
     ProfileMatchRule match_rule;
 
     // Driver range binding (required when report_subgroup_size_32 == true).
+    std::string driver_family = "amd_proprietary";
     std::string driver_min_version;
     std::string driver_max_version;
     std::string min_driver_note;
@@ -51,6 +54,9 @@ struct LoadedProfile {
     std::string backend_config_hint;
     std::string os_setting_hint;
 };
+
+using DriverVersion = std::array<uint32_t, 4>;
+bool ParseDriverVersion(std::string_view text, DriverVersion& version) noexcept;
 
 struct ProfileLoadResult {
     bool ok = false;
