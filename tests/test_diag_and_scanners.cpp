@@ -3,6 +3,7 @@
 #include "common/diag_config.h"
 #include "common/dxil_scanner.h"
 #include "common/logger.h"
+#include "common/profile_loader.h"
 #include "common/spirv_scanner.h"
 #include "vk_layer/layer_entry.h"
 
@@ -424,6 +425,42 @@ RDNA4_TEST(DiagConfigPrecedenceAndEscaping) {
     EXPECT_EQ(EscapeJsonString("a\\b\"c\nd"), std::string("a\\\\b\\\"c\\nd"));
 
     std::remove(cfg_path.c_str());
+    ResetLayerStateForTests();
+}
+
+RDNA4_TEST(DiagReportsTomlErrorsAndProfilesRejectOversizedFiles) {
+    ResetLayerStateForTests();
+    const std::string cfg = MakeTempPath("invalid_diag.toml");
+    EXPECT_TRUE(WriteFileAtomic(cfg, "[diag]\noutput_dir = \"C:\\Users\\Test\"\n"));
+    SetDiagConfigPathForTests(cfg);
+#if !defined(_WIN32)
+    const std::string log = MakeTempPath("invalid_diag.log");
+    const int saved_stderr = dup(STDERR_FILENO);
+    FILE* capture = std::fopen(log.c_str(), "w");
+    if (saved_stderr >= 0 && capture) {
+        EXPECT_TRUE(dup2(fileno(capture), STDERR_FILENO) >= 0);
+        const auto mode = LoadDiagConfig().mode;
+        const int restored = dup2(saved_stderr, STDERR_FILENO);
+        std::fclose(capture);
+        close(saved_stderr);
+        EXPECT_TRUE(restored >= 0);
+        EXPECT_EQ(mode, DiagMode::kOff);
+        EXPECT_TRUE(ReadWholeFile(log).find("at line 2") != std::string::npos);
+    } else {
+        if (capture) std::fclose(capture);
+        if (saved_stderr >= 0) close(saved_stderr);
+        EXPECT_TRUE(false);
+    }
+    std::remove(log.c_str());
+#else
+    EXPECT_EQ(LoadDiagConfig().mode, DiagMode::kOff);
+#endif
+
+    EXPECT_TRUE(WriteFileAtomic(cfg, std::string(1024 * 1024 + 1, ' ')));
+    const auto oversized = LoadProfileFromFile(cfg);
+    EXPECT_FALSE(oversized.ok);
+    EXPECT_TRUE(oversized.error.find("exceeds 1 MiB") != std::string::npos);
+    std::remove(cfg.c_str());
     ResetLayerStateForTests();
 }
 

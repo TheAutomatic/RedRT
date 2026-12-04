@@ -94,6 +94,8 @@ Linux 诊断文件默认保存在 `$XDG_RUNTIME_DIR` 下的私有 `redrt` 子目
 | **`lite`** | **计数与定期汇总** | 不抓帧，记录硬件 TLAS/BLAS 构建、`DispatchRays` / `TraceRays`、`CreateStateObject`、DXIL/SPIR-V Inline RayQuery 管线、Wave32 解锁数量及显卡 VendorId，输出 `vk_rt_summary_<exe>_<pid>.json` 与 `dx12_rt_summary_<exe>_<pid>.json`。Vulkan 仍使用分发锁、计算并保存着色器哈希与代码，并可能在调用线程同步写入汇总。 |
 | **`full`** | **明显掉帧（仅排查异常时使用）** | 在轻量采集基础上联动 `VK_LAYER_KHRONOS_validation` 与审计 JSONL（`REDRT_AUDIT_FILE`），专用于定位“N 卡正常、A 卡黑屏/缺模型”的 Vulkan `VUID` 报错 |
 
+诊断配置与配置文件大小上限为 1 MiB，使用严格 TOML 子集：支持注释、裸键、表（含点分表头）、表数组、字符串、布尔值、整数及数组。不支持引号键、点分键、浮点数、内联表、多行字符串或 `\u`/`\U` 转义。Windows 路径请使用字面量字符串（如 `output_dir = 'C:\Users\me\logs'`）或正斜杠（如 `output_dir = "C:/Users/me/logs"`）。诊断 TOML 解析错误会输出到标准错误，环境变量仍可覆盖配置。
+
 ### 离线联合诊断命令行
 
 ```bash

@@ -336,6 +336,9 @@ DiagConfig LoadDiagConfig() noexcept {
                 if (auto it = parsed.doc.tables.find("diag"); it != parsed.doc.tables.end()) {
                     ApplyTomlTableToDiagConfig(it->second, cfg, saw_toml);
                 }
+            } else {
+                LogMessage("WARN", "Invalid diagnostic config '%s' at line %zu: %s",
+                           config_path.c_str(), parsed.error_line, parsed.error_message.c_str());
             }
         }
 

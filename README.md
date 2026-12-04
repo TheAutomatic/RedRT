@@ -94,6 +94,8 @@ On Linux, diagnostics default to a private `redrt` subdirectory of `$XDG_RUNTIME
 | **`lite`** | **Counters and periodic summaries** | Records hardware TLAS/BLAS builds, `DispatchRays` / `TraceRays`, `CreateStateObject`, DXIL/SPIR-V Inline RayQuery pipelines, unlocked Wave32 compute dispatches, and DXGI/Vulkan adapter identity into `vk_rt_summary_<exe>_<pid>.json` / `dx12_rt_summary_<exe>_<pid>.json`. Vulkan uses dispatch locks, hashes and retains tracked shaders, and can write summaries synchronously on the calling thread. |
 | **`full`** | **Heavy (troubleshooting only)** | Enables `VK_LAYER_KHRONOS_validation` and RedRT audit JSONL (`REDRT_AUDIT_FILE`) alongside Lite counters to pinpoint `VUID` mismatches ("works on NVIDIA, black/corrupted on AMD") |
 
+Diagnostic and profile files are limited to 1 MiB and use a strict TOML subset: comments, bare keys, tables (including dotted table headers), arrays of tables, strings, booleans, integers, and arrays. Quoted or dotted keys, floats, inline tables, multiline strings, and `\u`/`\U` escapes are not supported. For Windows paths use literal strings, such as `output_dir = 'C:\Users\me\logs'`, or forward slashes, such as `output_dir = "C:/Users/me/logs"`. Invalid diagnostic TOML is reported to stderr; environment overrides still apply.
+
 ### Offline Cross-Log Analysis
 
 ```bash

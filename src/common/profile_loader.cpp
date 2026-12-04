@@ -559,8 +559,14 @@ ProfileLoadResult LoadProfileFromFile(const std::string& file_path) {
     }
     std::string contents;
     char buf[4096];
+    constexpr size_t kMaxProfileBytes = 1024 * 1024;
     while (true) {
         const size_t n = std::fread(buf, 1, sizeof(buf), fp);
+        if (n > kMaxProfileBytes - contents.size()) {
+            std::fclose(fp);
+            res.error = "profile file exceeds 1 MiB: '" + file_path + "'";
+            return res;
+        }
         if (n > 0) {
             contents.append(buf, n);
         }
