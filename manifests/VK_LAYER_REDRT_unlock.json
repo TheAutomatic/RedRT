@@ -1,0 +1,20 @@
+{
+    "file_format_version": "1.2.0",
+    "layer": {
+        "name": "VK_LAYER_REDRT_unlock",
+        "type": "GLOBAL",
+        "library_path": ".\\redrt_layer.dll",
+        "api_version": "1.4.341",
+        "implementation_version": "2",
+        "description": "RedRT - Ray Tracing & Wave32 Unlock Layer for AMD Radeon (v0.2.0)",
+        "functions": {
+            "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion"
+        },
+        "enable_environment": {
+            "REDRT_ENABLE": "1"
+        },
+        "disable_environment": {
+            "REDRT_DISABLE": "1"
+        }
+    }
+}

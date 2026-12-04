@@ -1,0 +1,186 @@
+{
+  "game": "CONTROL Resonant",
+  "captures": {
+    "s1_executive_hall_glass_45s_20261129_172935.csv": {
+      "frames": 1886,
+      "duration_s": 44.88,
+      "present_modes": {
+        "Hardware: Independent Flip": 1884,
+        "Hardware Composed: Independent Flip": 2
+      },
+      "sync_interval": [
+        "0"
+      ],
+      "allows_tearing": [
+        "1"
+      ],
+      "frame_time_ms": {
+        "avg": 23.798,
+        "avg_fps": 42.02,
+        "stdev": 4.062,
+        "p50": 22.962,
+        "p95": 32.46,
+        "p99": 38.687,
+        "p99_fps": 25.85,
+        "low_1pct_avg_ms": 40.519,
+        "low_1pct_avg_fps": 24.68,
+        "p999": 43.439,
+        "low_01pct_avg_fps": 22.25,
+        "max": 46.449,
+        "gt_35ms_count": 54,
+        "gt_40ms_count": 9,
+        "gt_50ms_count": 0
+      },
+      "gpu_time_ms": {
+        "avg": 23.799,
+        "stdev": 3.247,
+        "p50": 23.124,
+        "p99": 37.883,
+        "max": 45.229,
+        "busy_avg": 23.126,
+        "busy_p99": 34.518,
+        "busy_max": 43.017,
+        "wait_avg": 0.673
+      },
+      "cpu_time_ms": {
+        "busy_avg": 14.419,
+        "wait_avg": 9.379
+      }
+    },
+    "s1_executive_hall_glass_45s_20261129_182842.csv": {
+      "frames": 1895,
+      "duration_s": 44.92,
+      "present_modes": {
+        "Hardware: Independent Flip": 1895
+      },
+      "sync_interval": [
+        "0"
+      ],
+      "allows_tearing": [
+        "1"
+      ],
+      "frame_time_ms": {
+        "avg": 23.704,
+        "avg_fps": 42.19,
+        "stdev": 3.601,
+        "p50": 22.824,
+        "p95": 30.909,
+        "p99": 37.371,
+        "p99_fps": 26.76,
+        "low_1pct_avg_ms": 40.429,
+        "low_1pct_avg_fps": 24.73,
+        "p999": 45.098,
+        "low_01pct_avg_fps": 21.85,
+        "max": 46.427,
+        "gt_35ms_count": 33,
+        "gt_40ms_count": 10,
+        "gt_50ms_count": 0
+      },
+      "gpu_time_ms": {
+        "avg": 23.702,
+        "stdev": 2.792,
+        "p50": 22.923,
+        "p99": 35.362,
+        "max": 45.136,
+        "busy_avg": 23.112,
+        "busy_p99": 32.414,
+        "busy_max": 45.113,
+        "wait_avg": 0.591
+      },
+      "cpu_time_ms": {
+        "busy_avg": 13.774,
+        "wait_avg": 9.93
+      }
+    },
+    "s2_mailroom_reflection_45s_20261129_172935.csv": {
+      "frames": 1776,
+      "duration_s": 44.91,
+      "present_modes": {
+        "Hardware: Independent Flip": 1776
+      },
+      "sync_interval": [
+        "0"
+      ],
+      "allows_tearing": [
+        "1"
+      ],
+      "frame_time_ms": {
+        "avg": 25.287,
+        "avg_fps": 39.55,
+        "stdev": 4.669,
+        "p50": 24.193,
+        "p95": 34.985,
+        "p99": 42.522,
+        "p99_fps": 23.52,
+        "low_1pct_avg_ms": 46.205,
+        "low_1pct_avg_fps": 21.64,
+        "p999": 52.676,
+        "low_01pct_avg_fps": 17.35,
+        "max": 62.579,
+        "gt_35ms_count": 88,
+        "gt_40ms_count": 32,
+        "gt_50ms_count": 2
+      },
+      "gpu_time_ms": {
+        "avg": 25.286,
+        "stdev": 3.863,
+        "p50": 24.172,
+        "p99": 40.987,
+        "max": 52.263,
+        "busy_avg": 24.354,
+        "busy_p99": 37.424,
+        "busy_max": 50.133,
+        "wait_avg": 0.932
+      },
+      "cpu_time_ms": {
+        "busy_avg": 16.951,
+        "wait_avg": 8.335
+      }
+    },
+    "s3_containment_wet_45s_20261129_172935.csv": {
+      "frames": 1792,
+      "duration_s": 44.83,
+      "present_modes": {
+        "Hardware: Independent Flip": 1792
+      },
+      "sync_interval": [
+        "0"
+      ],
+      "allows_tearing": [
+        "1"
+      ],
+      "frame_time_ms": {
+        "avg": 25.017,
+        "avg_fps": 39.97,
+        "stdev": 4.508,
+        "p50": 24.039,
+        "p95": 33.602,
+        "p99": 39.428,
+        "p99_fps": 25.36,
+        "low_1pct_avg_ms": 42.107,
+        "low_1pct_avg_fps": 23.75,
+        "p999": 45.724,
+        "low_01pct_avg_fps": 21.1,
+        "max": 49.061,
+        "gt_35ms_count": 68,
+        "gt_40ms_count": 12,
+        "gt_50ms_count": 0
+      },
+      "gpu_time_ms": {
+        "avg": 25.019,
+        "stdev": 3.049,
+        "p50": 24.159,
+        "p99": 36.155,
+        "max": 43.95,
+        "busy_avg": 23.832,
+        "busy_p99": 33.232,
+        "busy_max": 43.95,
+        "wait_avg": 1.187
+      },
+      "cpu_time_ms": {
+        "busy_avg": 14.708,
+        "wait_avg": 10.309
+      }
+    }
+  }
+}

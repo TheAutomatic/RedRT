@@ -1,0 +1,56 @@
+# Example Profile for Minecraft Java RTX Remix (Wave32 Unlock)
+#
+# SAFETY NOTICE:
+# Files ending with ".example.toml" are NEVER auto-loaded by RedRT.
+# To activate a customized profile, copy this file to a non-example ".toml" path,
+# replace placeholder SHA-256 digests with values captured under REDRT_AUDIT=1,
+# and load it explicitly via:
+#   REDRT_ENABLE=1 REDRT_PROFILE=<path\to\your-profile.toml>
+
+[meta]
+id = "mc-rtx-remix-a00da12a-example"
+name = "Minecraft Java RTX Remix (Verified DXVK-Remix Build Example)"
+schema_version = 2
+backend = "dxvk_remix_translation"      # native_vulkan | dxvk_remix_translation | native_d3d12
+match_process = ["javaw.exe"]
+match_module = "d3d9.dll"
+# Bind actual verified Remix build fingerprints to prevent matching unrelated d3d9 apps.
+match_module_fingerprint = ["DXVK_Remix", "remix-main+a00da12a"]
+driver_min_version = "26.10.0"
+driver_max_version = "27.99.99"
+min_driver_note = "Adrenalin 26.10.0+ (AMD RDNA2/3/4)"
+
+[vulkan.wave32]
+# Disabled in example template; set enabled = true in your active profile copy.
+enabled = false
+# Default is FALSE (per-slot SHA-256 override only, preserving true subgroupSize=64).
+# Setting report_subgroup_size_32 = true is ONLY accepted by the loader when match_module,
+# match_module_fingerprint, driver_min_version, and non-empty contract_prerequisites are
+# ALL explicitly declared.
+report_subgroup_size_32 = false
+contract_prerequisites = [
+    "verified_single_dxvk_remix_build",
+    "verified_openrr_zero_override_coexistence",
+    "verified_adrenalin_rdna4_driver_range",
+]
+structural_rules = ["rtx_remix_compact_active_pixels_entry_scoped"]
+target_entry_point = "compact_active_pixels"
+
+# Per-slot exact SHA-256 + entry_point + LocalSize override example.
+# Replace placeholder SHA-256 with the real digest observed via REDRT_AUDIT=1.
+[[vulkan.wave32.shader_overrides]]
+name = "direct_cs_wave32_ab_template"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+entry_point = "main"
+local_size = [32, 32, 1]
+wave_size = 32
+require_full_subgroups = true
+allow_clear_varying_bit = false
+
+[vulkan.extensions]
+bridge_nv_ser_to_ext = false
+audit_omm = false
+
+[recommendations]
+backend_config_hint = "dxvk.conf: d3d9.maxFrameLatency = 1; REMIX_AMD_SPARSE_WAVE32=0"
+os_setting_hint = "Windows HAGS = Off (evaluate per-title)"

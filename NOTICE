@@ -1,0 +1,13 @@
+RedRT (Ray Tracing & Wave32 Unlocker + RT Diagnostics for AMD Radeon)
+Copyright (c) 2026 TheAutomatic
+
+This product includes software developed by TheAutomatic
+(https://github.com/TheAutomatic/dlss-5-amd-project).
+
+RedRT is an independent open-source project and is not affiliated with,
+sponsored by, or endorsed by Advanced Micro Devices, Inc. (AMD). AMD, Radeon,
+and RDNA are trademarks of Advanced Micro Devices, Inc.
+
+Under the Apache License, Version 2.0 (Section 4(d)), any redistribution of
+this software or derivative works in source or binary form MUST retain this
+NOTICE file and the accompanying LICENSE file.

@@ -1,0 +1,40 @@
+# Build & Packaging
+/build/
+/out/
+/dist/
+/bin/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.ninja
+
+# Compiler & Debug Artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.so
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.idb
+
+# IDE & Editor
+.vs/
+.vscode/
+*.user
+*.suo
+*.swp
+.DS_Store
+
+# Local Captures, Logs & Temporary Dumps
+*.log
+*.rgp
+*.csv
+!docs/benchmarks/*.csv
+*.dmp
+/scratch/
+/work/

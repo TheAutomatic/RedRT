@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release version label (e.g. v0.2.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            g++-mingw-w64-x86-64 \
+            binutils-mingw-w64-x86-64 \
+            libvulkan-dev \
+            python3 \
+            zip
+
+      - name: Run Linux unit tests & triage self-tests
+        run: |
+          cmake -S . -B build/linux-tests -G Ninja -DRDNA4_BUILD_TESTS=ON
+          cmake --build build/linux-tests -j
+          ctest --test-dir build/linux-tests --output-on-failure
+          python3 scripts/redrt_triage.py --self-test
+
+      - name: Build Linux x64 release bundle
+        run: |
+          cmake -S . -B build/linux-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DRDNA4_BUILD_TESTS=OFF
+          cmake --build build/linux-release -j
+
+      - name: Cross-compile Win64 distribution bundle
+        run: |
+          cmake -S . -B build/win64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake \
+            -DRDNA4_BUILD_TESTS=OFF
+          cmake --build build/win64 -j
+
+      - name: Audit binary imports and package win64 + linux64 release archives
+        id: pkg
+        env:
+          RELEASE_REF: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          python3 - << 'PY'
+          import hashlib, json, os, pathlib, subprocess, tarfile, zipfile
+
+          ref = os.environ["RELEASE_REF"]
+          ver = ref.lstrip("v") or "0.2.0"
+
+          # 1. Audit Win64 binaries
+          win_dist = pathlib.Path("build/win64/dist-win64")
+          allowed = {"KERNEL32.dll", "msvcrt.dll"}
+          for bin_name in ("redrt_layer.dll", "redrt_dx12_probe.asi"):
+              out = subprocess.check_output(
+                  ["x86_64-w64-mingw32-objdump", "-p", str(win_dist / bin_name)],
+                  text=True,
+              )
+              dlls = {
+                  line.split("DLL Name:", 1)[1].strip()
+                  for line in out.splitlines()
+                  if "DLL Name:" in line
+              }
+              assert dlls <= allowed and dlls, f"{bin_name} unexpected imports: {sorted(dlls - allowed)}"
+
+          win_compat = json.loads((win_dist / "compat.json").read_text(encoding="utf-8"))
+          assert win_compat.get("component") == "redrt" and win_compat.get("layoutSchema") == 1, win_compat
+
+          # 2. Audit Linux x64 binary & bundle
+          lin_dist = pathlib.Path("build/linux-release/dist-linux64")
+          dyn = subprocess.check_output(["readelf", "-d", str(lin_dist / "redrt_layer.so")], text=True)
+          assert "libvulkan.so" not in dyn, f"Unexpected libvulkan.so dependency:\n{dyn}"
+          assert "libstdc++.so" not in dyn, f"Unexpected libstdc++.so dependency:\n{dyn}"
+          assert "libgcc_s.so" not in dyn, f"Unexpected libgcc_s.so dependency:\n{dyn}"
+
+          allowed_exports = {
+              "vkNegotiateLoaderLayerInterfaceVersion",
+              "vkGetInstanceProcAddr",
+              "vkGetDeviceProcAddr",
+              "vk_layerGetPhysicalDeviceProcAddr",
+              "vkEnumerateInstanceLayerProperties",
+              "vkEnumerateInstanceExtensionProperties",
+              "vkEnumerateDeviceLayerProperties",
+              "vkEnumerateDeviceExtensionProperties",
+          }
+          nm_out = subprocess.check_output(["nm", "-D", "--defined-only", str(lin_dist / "redrt_layer.so")], text=True)
+          exported = {ln.split()[-1] for ln in nm_out.splitlines() if ln.strip()}
+          assert exported <= allowed_exports and exported == allowed_exports, f"Unexpected Linux exports: {sorted(exported)}"
+
+          relocs = subprocess.check_output(["readelf", "-rW", str(lin_dist / "redrt_layer.so")], text=True)
+          for line in relocs.splitlines():
+              if any(tok in line for tok in ("vkGetInstanceProcAddr", "vkGetDeviceProcAddr", "vk_layerGetPhysicalDeviceProcAddr", "vkEnumerate")):
+                  raise AssertionError(f"Interposable relocation for Vulkan layer entrypoint:\n{line}")
+
+          lin_compat = json.loads((lin_dist / "compat.json").read_text(encoding="utf-8"))
+          assert lin_compat.get("component") == "redrt" and lin_compat.get("layoutSchema") == 1, lin_compat
+
+          out_dir = pathlib.Path("build/release-assets")
+          out_dir.mkdir(parents=True, exist_ok=True)
+
+          # Package Win64 flat zip (expected by OptiScaler NR Launcher StageRedRtZip)
+          win_name = f"RedRT-v{ver}-win64.zip"
+          win_path = out_dir / win_name
+          with zipfile.ZipFile(win_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for p in sorted(win_dist.rglob("*")):
+                  if p.is_file():
+                      zf.write(p, p.relative_to(win_dist).as_posix())
+
+          # Package linux64 tarball wrapped in a clean top-level directory
+          lin_root = f"RedRT-v{ver}-linux64"
+          lin_name = f"{lin_root}.tar.gz"
+          lin_path = out_dir / lin_name
+          with tarfile.open(lin_path, "w:gz") as tf:
+              for p in sorted(lin_dist.rglob("*")):
+                  if p.is_file():
+                      tf.add(p, arcname=f"{lin_root}/{p.relative_to(lin_dist).as_posix()}")
+
+          win_sha = hashlib.sha256(win_path.read_bytes()).hexdigest()
+          lin_sha = hashlib.sha256(lin_path.read_bytes()).hexdigest()
+          (out_dir / "SHA256SUMS.txt").write_text(
+              f"{win_sha}  {win_name}\n{lin_sha}  {lin_name}\n",
+              encoding="utf-8",
+          )
+          gh_env = os.environ.get("GITHUB_ENV")
+          if gh_env:
+              with open(gh_env, "a", encoding="utf-8") as f:
+                  f.write(f"IS_PRERELEASE={'true' if any(t in ref.lower() for t in ('-alpha', '-beta', '-rc')) else 'false'}\n")
+          print(f"Packaged {win_name} ({win_sha}) and {lin_name} ({lin_sha})")
+          PY
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: redrt-release-assets
+          path: build/release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
+          generate_release_notes: true
+          files: build/release-assets/*

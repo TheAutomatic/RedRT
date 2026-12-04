@@ -1,0 +1,13 @@
+{
+  global:
+    vkNegotiateLoaderLayerInterfaceVersion;
+    vkGetInstanceProcAddr;
+    vkGetDeviceProcAddr;
+    vk_layerGetPhysicalDeviceProcAddr;
+    vkEnumerateInstanceLayerProperties;
+    vkEnumerateInstanceExtensionProperties;
+    vkEnumerateDeviceLayerProperties;
+    vkEnumerateDeviceExtensionProperties;
+  local:
+    *;
+};

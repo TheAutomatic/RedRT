@@ -1,0 +1,54 @@
+# Universal RTX Remix Profile for RedRT (Wave32 Sparse Rendering Unlock for AMD Radeon)
+#
+# Works automatically across RTX Remix titles (Portal with RTX, HL2 RTX, MC RTX,
+# and community RTX Remix mods) without requiring per-game SHA-256 hashes:
+#   - Process matching uses "*" bound to RTX Remix identity signals (OR across channels):
+#       1) Vulkan VkApplicationInfo.pEngineName ("DXVK_Remix" / "dxvk-remix")
+#       2) Loaded module "d3d9.dll" carrying the "dxvk-remix" / "DXVK_Remix" PE metadata
+#       3) Loaded/host module "remixbridge.dll" or "NvRemixBridge.exe"
+#   - Uses structural rule "rtx_remix_sparse_32x32_ballot" (static LocalSize=32x32x1 +
+#     OpGroupNonUniformBallot + full VUID validation) so both entry="compact_active_pixels"
+#     and entry="main" (as in Steam Portal with RTX remix-main+5a7eec84) unlock cleanly.
+#   - Uses structural rule "rtx_remix_mipgen_color_attachment" to add missing
+#     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT on format-validated 2D mipmapped OPTIMAL
+#     sampled+transfer-dst images created by dxvk-remix (fixes VUID-00877/00895 GPU
+#     mipgen drops on AMD Radeon, e.g. Minecraft RTX distant black terrain / emissives).
+
+[meta]
+id = "rtx-remix-universal-wave32-sparse"
+name = "RTX Remix Universal (RedRT Wave32 Sparse Rendering Unlock)"
+schema_version = 2
+backend = "dxvk_remix_translation"
+match_process = ["*"]
+match_vk_engine = ["DXVK_Remix", "dxvk-remix"]
+match_any_module = ["remixbridge.dll", "NvRemixBridge.exe"]
+match_module = "d3d9.dll"
+match_module_fingerprint = ["dxvk-remix", "DXVK_Remix"]
+driver_min_version = "26.10.0"
+driver_max_version = "27.99.99"
+min_driver_note = "Adrenalin 26.10.0+ (AMD RDNA 2/3/4; verified on RX 9070 XT)"
+
+[vulkan.wave32]
+enabled = true
+report_subgroup_size_32 = true
+contract_prerequisites = [
+    "verified_dxvk_remix_sparse_compaction_32x32_ballot_invariant",
+    "verified_openrr_zero_override_coexistence",
+    "verified_adrenalin_rdna4_driver_range",
+]
+structural_rules = [
+    "rtx_remix_compact_active_pixels_entry_scoped",
+    "rtx_remix_sparse_32x32_ballot",
+    "rtx_remix_mipgen_color_attachment",
+]
+target_entry_point = "compact_active_pixels"
+required_subgroup_size = 32
+require_full_subgroups = true
+
+[vulkan.extensions]
+bridge_nv_ser_to_ext = false
+audit_omm = false
+
+[recommendations]
+backend_config_hint = "For Vulkan OpenRR: ONR_RR_DIRECT=1; MC RTX remixbridge.dll automatically steps aside when subgroupSize=32 is reported (zero conflict)"
+os_setting_hint = "Verify OpenRR / DLSS Ray Reconstruction is enabled so RTX Remix activates sparse rendering"

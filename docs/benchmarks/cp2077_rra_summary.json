@@ -1,0 +1,411 @@
+{
+  "tlas_count": 2,
+  "blas_count": 6083,
+  "total_tlas_mb": 10.0271,
+  "total_blas_mb": 343.5077,
+  "total_blas_prims": 4239566,
+  "total_blas_active_prims": 2330327,
+  "inactive_prim_pct": 45.0338,
+  "total_blas_int_nodes": 649818,
+  "total_blas_leaf_nodes": 1167936,
+  "blas_obb_nodes": 207987,
+  "blas_non_obb_nodes": 441831,
+  "blas_obb_pct": 32.007,
+  "tlas_obb_nodes": 0,
+  "tlas_non_obb_nodes": 11217,
+  "blas_opaque_geoms": 9851,
+  "blas_non_opaque_geoms": 915,
+  "blas_opaque_prims": 3920178,
+  "blas_non_opaque_prims": 319388,
+  "blas_non_opaque_prim_pct": 7.5335,
+  "blas_compacted_cnt": 5504,
+  "blas_updatable_cnt": 574,
+  "tlas_rebraid_cnt": 0,
+  "bvh8_flag_cnt": 0,
+  "tlas_inst_opaque_override": 0,
+  "tlas_inst_nonopaque_override": 0,
+  "tlas_inst_cull_disable": 259,
+  "blas_child_hist": [
+    0,
+    96,
+    224158,
+    95098,
+    74902,
+    37643,
+    33430,
+    19925,
+    164566
+  ],
+  "tlas_child_hist": [
+    0,
+    0,
+    3881,
+    1590,
+    1214,
+    658,
+    521,
+    380,
+    2973
+  ],
+  "build_flag_hist": {
+    "0x4": 7,
+    "0x6": 5504,
+    "0x9": 574
+  },
+  "tlas_inst_flags_hist": {
+    "0x1": 5,
+    "0x2": 38774,
+    "0x3": 254
+  },
+  "tlas_inst_mask_hist": {
+    "0x1": 1260,
+    "0x3": 70,
+    "0x5": 5330,
+    "0x7": 4090,
+    "0xb": 159,
+    "0xf": 28093,
+    "0x10": 13,
+    "0x20": 8,
+    "0x40": 5,
+    "0xff": 5
+  },
+  "tlas_list": [
+    {
+      "va": "0x393480000",
+      "mb": 10.0217,
+      "instances": 39028,
+      "int_nodes": 11216,
+      "max_depth": 14,
+      "build_flags": "0x4"
+    },
+    {
+      "va": "0x27ebc0000",
+      "mb": 0.0055,
+      "instances": 5,
+      "int_nodes": 1,
+      "max_depth": 0,
+      "build_flags": "0x4"
+    }
+  ],
+  "top_blas_by_prims": [
+    {
+      "va": "0x2403e0000",
+      "kb": 2689.4883,
+      "prims": 50804,
+      "active": 39039,
+      "non_opaque_prims": 0,
+      "descs": 3,
+      "int_nodes": 9326,
+      "max_depth": 6,
+      "obb_nodes": 5258,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x6a10d0000",
+      "kb": 894.9531,
+      "prims": 18855,
+      "active": 9651,
+      "non_opaque_prims": 0,
+      "descs": 15,
+      "int_nodes": 2753,
+      "max_depth": 7,
+      "obb_nodes": 443,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x6ad790000",
+      "kb": 805.7812,
+      "prims": 16060,
+      "active": 8118,
+      "non_opaque_prims": 0,
+      "descs": 4,
+      "int_nodes": 2610,
+      "max_depth": 6,
+      "obb_nodes": 477,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x68dfc0000",
+      "kb": 719.4688,
+      "prims": 15285,
+      "active": 8464,
+      "non_opaque_prims": 0,
+      "descs": 1,
+      "int_nodes": 2248,
+      "max_depth": 8,
+      "obb_nodes": 325,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x2407a0000",
+      "kb": 728.0469,
+      "prims": 14269,
+      "active": 8956,
+      "non_opaque_prims": 0,
+      "descs": 5,
+      "int_nodes": 2205,
+      "max_depth": 6,
+      "obb_nodes": 1684,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x242540000",
+      "kb": 2474.8828,
+      "prims": 13893,
+      "active": 7397,
+      "non_opaque_prims": 0,
+      "descs": 2,
+      "int_nodes": 2104,
+      "max_depth": 7,
+      "obb_nodes": 0,
+      "tlas_refs": 0,
+      "updatable": true
+    },
+    {
+      "va": "0x240cc0000",
+      "kb": 2474.8828,
+      "prims": 13893,
+      "active": 7397,
+      "non_opaque_prims": 0,
+      "descs": 2,
+      "int_nodes": 2104,
+      "max_depth": 7,
+      "obb_nodes": 0,
+      "tlas_refs": 0,
+      "updatable": true
+    },
+    {
+      "va": "0x697230000",
+      "kb": 2474.8828,
+      "prims": 13893,
+      "active": 7397,
+      "non_opaque_prims": 0,
+      "descs": 2,
+      "int_nodes": 2104,
+      "max_depth": 7,
+      "obb_nodes": 0,
+      "tlas_refs": 0,
+      "updatable": true
+    },
+    {
+      "va": "0x68c540000",
+      "kb": 2324.5977,
+      "prims": 13048,
+      "active": 7081,
+      "non_opaque_prims": 0,
+      "descs": 1,
+      "int_nodes": 1947,
+      "max_depth": 7,
+      "obb_nodes": 0,
+      "tlas_refs": 0,
+      "updatable": true
+    },
+    {
+      "va": "0x2422f0000",
+      "kb": 2324.5977,
+      "prims": 13048,
+      "active": 7081,
+      "non_opaque_prims": 0,
+      "descs": 1,
+      "int_nodes": 1947,
+      "max_depth": 7,
+      "obb_nodes": 0,
+      "tlas_refs": 0,
+      "updatable": true
+    },
+    {
+      "va": "0x686330000",
+      "kb": 2255.0703,
+      "prims": 12657,
+      "active": 6942,
+      "non_opaque_prims": 0,
+      "descs": 2,
+      "int_nodes": 2042,
+      "max_depth": 6,
+      "obb_nodes": 0,
+      "tlas_refs": 0,
+      "updatable": true
+    },
+    {
+      "va": "0x603d00000",
+      "kb": 651.3398,
+      "prims": 12657,
+      "active": 6934,
+      "non_opaque_prims": 0,
+      "descs": 2,
+      "int_nodes": 2043,
+      "max_depth": 6,
+      "obb_nodes": 1557,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x6adba0000",
+      "kb": 551.9375,
+      "prims": 12589,
+      "active": 6552,
+      "non_opaque_prims": 0,
+      "descs": 1,
+      "int_nodes": 1685,
+      "max_depth": 6,
+      "obb_nodes": 356,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x6ac560000",
+      "kb": 565.0781,
+      "prims": 12168,
+      "active": 6799,
+      "non_opaque_prims": 0,
+      "descs": 4,
+      "int_nodes": 1797,
+      "max_depth": 6,
+      "obb_nodes": 483,
+      "tlas_refs": 0,
+      "updatable": false
+    },
+    {
+      "va": "0x6b5790000",
+      "kb": 618.8555,
+      "prims": 11928,
+      "active": 5966,
+      "non_opaque_prims": 0,
+      "descs": 1,
+      "int_nodes": 2320,
+      "max_depth": 6,
+      "obb_nodes": 1981,
+      "tlas_refs": 0,
+      "updatable": false
+    }
+  ],
+  "dispatches": [
+    {
+      "idx": 0,
+      "dims": [
+        1920,
+        1080,
+        1
+      ],
+      "data_bytes": 148410116,
+      "lost_bytes": 0,
+      "trav_flags": 3
+    },
+    {
+      "idx": 1,
+      "dims": [
+        656,
+        933,
+        1
+      ],
+      "data_bytes": 0,
+      "lost_bytes": 0,
+      "trav_flags": 3
+    },
+    {
+      "idx": 2,
+      "dims": [
+        572,
+        933,
+        1
+      ],
+      "data_bytes": 0,
+      "lost_bytes": 0,
+      "trav_flags": 3
+    },
+    {
+      "idx": 3,
+      "dims": [
+        524,
+        898,
+        1
+      ],
+      "data_bytes": 0,
+      "lost_bytes": 0,
+      "trav_flags": 3
+    },
+    {
+      "idx": 4,
+      "dims": [
+        492,
+        890,
+        1
+      ],
+      "data_bytes": 0,
+      "lost_bytes": 0,
+      "trav_flags": 3
+    }
+  ],
+  "ray_history": {
+    "total_begins": 1278857,
+    "total_ends": 1278857,
+    "hits": 417334,
+    "misses": 861523,
+    "hit_rate_pct": 32.6334,
+    "node_ptr_tokens": 0,
+    "box_tokens": 0,
+    "tri_tokens": 0,
+    "inst_tokens": 0,
+    "proc_tokens": 0,
+    "tl_tokens": 0,
+    "bl_tokens": 0,
+    "fn_miss": 0,
+    "fn_chs": 0,
+    "fn_ahs": 0,
+    "fn_isect": 0,
+    "ahs_ignore": 3583,
+    "ahs_accept": 4255,
+    "ahs_accept_end": 0,
+    "iters_mean": 36.2737,
+    "iters_p50": 33.0,
+    "iters_p90": 47.0,
+    "iters_p95": 51.0,
+    "iters_p99": 64.0,
+    "iters_max": 150,
+    "inst_isects_mean": 2.3233,
+    "inst_isects_p50": 1.0,
+    "inst_isects_p95": 9.0,
+    "inst_isects_p99": 13.0,
+    "inst_isects_max": 23,
+    "wave_count": 43128,
+    "waves_le32": 43128,
+    "waves_gt32": 0,
+    "avg_rays_per_wave": 29.6526,
+    "waves_with_ahs_pct": 1.1918,
+    "wave_mean_max_iters": 39.0223,
+    "wave_mean_avg_iters": 36.5093,
+    "wave_tail_ratio": 1.0688,
+    "sim_w64_vs_w32_tail_overhead_pct": 12.1382,
+    "ray_flags_hist": {
+      "0x210": 1278857
+    },
+    "static_id_hist": {
+      "0xe02f6dc7": 1278857
+    },
+    "inc_mask_hist": {
+      "0x24": 1234905,
+      "0x54": 43952
+    }
+  },
+  "tlas_to_blas_instancing_verified": {
+    "matched_instances": 39028,
+    "total_main_tlas_instances": 39028,
+    "unique_blases_referenced": 6078,
+    "total_blases_loaded": 6083,
+    "referenced_1x": 3128,
+    "referenced_ge_10x": 791,
+    "referenced_ge_100x": 45,
+    "max_refs_single_blas": 694,
+    "total_instanced_scene_tris": 7926362,
+    "total_instanced_active_tri_pairs": 4330616,
+    "total_instanced_non_opaque_tris": 417937,
+    "instanced_non_opaque_pct": 5.2727,
+    "rtip31_avg_tris_per_pair_unique_blas": 1.8193,
+    "note_active_prims": "On RDNA4 RTIP 3.1 (GPURT 16.9), header activePrims counts paired/compressed primitive packets (~1.82 tris/pair), not degenerate triangles."
+  }
+}

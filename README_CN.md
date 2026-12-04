@@ -1,0 +1,151 @@
+# RedRT
+
+**面向 AMD Radeon 显卡的通用光追 / Wave32 解锁层与零开销运行态光追诊断工具**
+
+[English](README.md) | **简体中文**
+
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux-lightgrey.svg)
+![GPU](https://img.shields.io/badge/GPU-AMD%20RDNA%202%20%2F%203%20%2F%203.5%20%2F%204-ED1C24.svg)
+
+`RedRT` 是一套基于 Apache-2.0 协议开源的图形能力修复与诊断工具集，包含标准 Vulkan 隐式层（`VK_LAYER_REDRT_unlock`）、外置规则引擎、可选 DX12 只读探针（`redrt_dx12_probe.asi`）以及离线联合日志分析工具（`scripts/redrt_triage.py`）。项目通过标准 Vulkan / D3D12 硬件能力查询自适应工作，通用支持 **AMD RDNA 2 / 3 / 3.5 / 4** 全系显卡，不硬编码显卡型号。
+
+> [!NOTE]
+> `RedRT` 是由 **TheAutomatic** 维护的独立开源项目，与 AMD 或 Radeon™ 无官方隶属、赞助或背书关系。依据 Apache License 2.0 第 4(d) 条，所有源码修改或二进制再分发包均须完整保留 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)。
+
+---
+
+## 核心功能与实测收益
+
+| 模块 | 解决什么问题 | 实测结果 |
+|---|---|---|
+| **RTX Remix Wave32 稀疏光追解锁** *（需配 OpenRR）* | RTX Remix 的稀疏光追仅在开启光线重建（**OpenRR**）时启用；RedRT 通过 [`rtx-remix-universal.toml`](profiles/rtx-remix-universal.toml) 结合多重身份识别（`VkApplicationInfo.pEngineName`、`d3d9.dll` PE 元数据、`remixbridge.dll` / `NvRemixBridge.exe`）与 SPIR-V 结构指纹（`LocalSize 32×32×1` + `OpGroupNonUniformBallot`）解锁 Compute Wave32，**无需维护着色器 SHA-256 列表** | Steam *Portal with RTX* 实测：`38.81 FPS`（单开 OpenRR）→ **`48.35 FPS`**（叠加 RedRT）→ **`53.36 FPS`**（再配 Vulkan 零拷贝，较原生 `20.98 FPS` 达 **`2.54×`**），画面零异常 |
+| **RTX Remix Mipgen 黑贴图修复** *（可独立生效）* | **无需 OpenRR 即可独立生效**。为 Remix API 内存纹理及运行时 GPU 下采样目标按格式能力表安全补齐 `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`（严格经 `vkGetPhysicalDeviceFormatProperties` 校验后透传/回退），根治 `VUID-00877` / `00895` 校验丢弃 | *Minecraft RTX* 实测：**修复 6,000+ mipgen 渲染目标，Vulkan 校验 0 报错**，解决远景贴图与自发光发黑缺失 |
+| **三档位零开销光追体检** *（可独立生效）* | **无需 OpenRR 即可独立运行**，无需额外安装大型抓帧工具即可自动判断硬件 DXR / Vulkan 光追是否真正开启、是否被 N 卡伪装（`0x10DE`）误导回软件 BVH，并采集 Wave32 与 `VUID` 报错线索 | **`off`（默认）0% 性能开销**；**`lite` <0.1% 开销**（纯原子计数）；`full` 专供排错 |
+| **11 款现代光追大作联合审计** | 基于 RGP、RRA BVH8、PresentMon 与实机探针完成的跨引擎光追瓶颈画像 | 详见 [11 款 RDNA4 光追游戏实测审计报告](docs/benchmarks/11_games_rdna4_rt_audit.md) |
+
+---
+
+## 组件清单
+
+| 组件 | 职责定位 | 运行时依赖 |
+|---|---|---|
+| `redrt_layer.dll` (`redrt_layer.so`) | 标准 Vulkan 层：Profile 驱动的 Wave32 解锁、Mipgen usage 修复、只读审计及 `off` / `lite` / `full` 三档诊断 | Windows 仅依赖 `KERNEL32.dll`、`msvcrt.dll`；Linux 仅依赖 `libc.so.6`（静态链接 C++ 运行库，零 `libvulkan.so` / `libstdc++.so` 依赖） |
+| [`profiles/rtx-remix-universal.toml`](profiles/rtx-remix-universal.toml) | 通用 `dxvk-remix` 匹配规则，实现跨版本免哈希自动适配 | 标准 Vulkan API |
+| `redrt_dx12_probe.asi` | 可选只读 DX12 光追探针（经 OptiScaler 加载）：统计硬件 TLAS 构建、`DispatchRays`、Inline RayQuery PSO 与 DXGI VendorId，**不修改任何渲染状态** | Windows 仅依赖 `KERNEL32.dll`、`msvcrt.dll` |
+| [`scripts/redrt_triage.py`](scripts/redrt_triage.py) | 离线诊断 CLI：联合关联 RedRT 摘要、OptiScaler/OpenRR/RTX Remix 日志与 VUID 校验日志，输出 **RED / YELLOW / GREEN** 结论 | 仅 Python 3 标准库 |
+
+---
+
+## 快速安装与使用
+
+### Windows
+
+全程用户态运行，**无需管理员权限**，也无需改动游戏目录：
+
+#### 方式一：配合 OptiScaler NR Launcher 一键管理（推荐）
+由于 RTX Remix 稀疏光追提速需要搭配 **OpenRR**（光线重建）一起触发，最省心的方式是使用同一作者维护的 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)**，一站式部署与更新 **OptiScaler + OpenRR + RedRT**：
+- 在启动器 **设置 → RedRT** 卡片内可一键安装、更新或卸载全局 Vulkan 隐式层，并管理高级诊断与 DX12 探针；
+- 在主界面选中 RTX Remix 游戏时，若尚未启用 RedRT 还会自动弹出推荐启用提示条。
+
+#### 方式二：独立脚本安装
+1. 解压 `RedRT-v*-win64.zip` 发布包（或使用源码构建出的 `build/win64/dist-win64/`）。
+2. 双击运行 **`install_user_layer.cmd`**（支持 `--no-pause` 无停顿参数）：
+   - 自动将 `redrt_layer.dll`、`VK_LAYER_REDRT_unlock.json`、`redrt_dx12_probe.asi`、`profiles/*.toml`、`LICENSE`、`NOTICE`、`compat.json`、`redrt_triage.py` 复制到 `%LOCALAPPDATA%\RedRT\`。
+   - 写入 64 位用户注册表 `HKCU\SOFTWARE\Khronos\Vulkan\ImplicitLayers`（`REG_DWORD = 0`）。
+3. 如需卸载，运行 **`uninstall_user_layer.cmd`** 即可清理注册表与层文件。
+
+> 开发者如需显式按需启用而非全局隐式加载，可使用 [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) 搭配环境变量 `REDRT_ENABLE=1`。
+
+---
+
+### Linux / SteamOS（Proton + Mesa RADV）
+
+Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`min = 32, max = 64`），因此 Linux/SteamOS 下通过 Proton 运行 RTX Remix 也会卡死稀疏光追；`winevulkan` 会将 `VkApplicationInfo.pEngineName = "DXVK_Remix"` 透传给宿主 Linux Vulkan Loader，RedRT 无需修改 Wine prefix 即可自动命中规则：
+
+1. 解压 `RedRT-v*-linux64.tar.gz` 发布包（或使用源码构建出的 `build/linux-release/dist-linux64/`）。
+2. 用户态一键安装（**无需 `sudo`**）：
+   ```sh
+   sh ./install_user_layer.sh              # 默认写入 ~/.local/share/vulkan/implicit_layer.d/ 自动生效
+   # 或改用显式按需模式：
+   sh ./install_user_layer.sh --explicit   # 写入 explicit_layer.d/，游玩时加 REDRT_ENABLE=1
+   ```
+   二进制与 `profiles/*.toml` 会安装到 `${XDG_DATA_HOME:-$HOME/.local/share}/redrt/`（`redrt_layer.so` 通过 `dladdr()` 自动定位同级 `profiles/`）。
+3. 卸载清理：
+   ```sh
+   sh ./uninstall_user_layer.sh            # 加 --purge 可一并清除 ~/.config/redrt/ 诊断配置与日志
+   ```
+
+> 推荐搭配 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** 的 Linux 版（与 Mesa RADV + OpenRR 配合）完成光追重建与 Wave32 稀疏光追全链路部署。Flatpak 版 Steam 若走容器沙盒，需先将 `~/.local/share/redrt` 与 `~/.local/share/vulkan/implicit_layer.d` 纳入权限或改用原生系统包版 Steam。
+
+---
+
+## 光追体检档位与离线日志分析
+
+### 三档诊断说明
+
+配置文件位于 `%LOCALAPPDATA%\RedRT\diag.toml`（Linux：`~/.config/redrt/diag.toml`），也支持通过环境变量 `REDRT_DIAG_MODE`、`REDRT_DIAG_DIR`、`REDRT_DIAG_TARGET`、`REDRT_DIAG_FLUSH_SEC`、`REDRT_DIAG_CONFIG` 覆盖：
+
+| 档位 | 对游戏帧率影响 | 行为机制 |
+|---|---|---|
+| **`off`** *(默认)* | **`0%`（零开销纯透传）** | Vulkan 光追相关 `vkGetDeviceProcAddr` 入口完全绕过本层；DX12 探针不挂接任何 D3D12/DXGI Hook 直接退出 |
+| **`lite`** | **`<0.1%`（无锁原子计数）** | 不抓帧，仅轻量记录硬件 TLAS/BLAS 构建、`DispatchRays` / `TraceRays`、`CreateStateObject`、DXIL/SPIR-V Inline RayQuery 管线、Wave32 解锁数量及显卡 VendorId，输出 `vk_rt_summary_<exe>_<pid>.json` 与 `dx12_rt_summary_<exe>_<pid>.json` |
+| **`full`** | **明显掉帧（仅排查异常时使用）** | 在轻量采集基础上联动 `VK_LAYER_KHRONOS_validation` 与审计 JSONL（`REDRT_AUDIT_FILE`），专用于定位“N 卡正常、A 卡黑屏/缺模型”的 Vulkan `VUID` 报错 |
+
+### 离线联合诊断命令行
+
+```bash
+# 直接分析启动器导出的诊断压缩包或日志目录
+python3 scripts/redrt_triage.py --zip /path/to/OptiScalerNR-logs-YYYYMMDD.zip --lang zh
+python3 scripts/redrt_triage.py --dir /path/to/game_logs --lang en --json
+
+# 运行内置回归测试集（17/17 夹具）
+python3 scripts/redrt_triage.py --self-test
+```
+
+---
+
+## 兼容性与反作弊风险提示
+
+> [!WARNING]
+> - **纯 DX11 / DX12 与其他 Vulkan 游戏零影响**：`redrt_layer.dll` 是标准 Vulkan 隐式层，纯 DirectX 11 / DirectX 12 游戏完全不会将其加载进内存；未命中适配规则的原生 Vulkan 游戏也仅作纯透传，不改动任何着色器与管线。（`redrt_dx12_probe.asi` 仅在你手动为某款 DX12 游戏开启诊断时按需加载。）
+> - **带反作弊网游风险自控**：RedRT **不内置**后台进程扫描或自动硬拦截，以免因系统后台服务误伤正常单机游戏。但部分强内核反作弊网游可能会拦截或拒绝未签名的全局 Vulkan 隐式层 DLL；若遇到个别网游无法启动或报错，在启动器中卸载/停用 RedRT，或为该游戏设置环境变量 `REDRT_DISABLE=1` 即可由 Vulkan Loader 直接旁路。
+
+---
+
+## 从源码构建与验证
+
+```bash
+# 1. Linux 本机构建、单元测试（51/51 项 CTest）与 dist-linux64 打包
+cmake -S . -B build/linux-tests -G Ninja -DRDNA4_BUILD_TESTS=ON
+cmake --build build/linux-tests -j
+ctest --test-dir build/linux-tests --output-on-failure
+
+# 2. 离线日志分析工具自测（17/17 项）
+python3 scripts/redrt_triage.py --self-test
+
+# 3. Windows x64 交叉编译（MinGW-w64）→ 生成 build/win64/dist-win64/
+cmake -S . -B build/win64 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake \
+  -DRDNA4_BUILD_TESTS=OFF
+cmake --build build/win64 -j
+```
+
+---
+
+## 技术文档与实测归档
+
+| 主题 | 文档链接 | 内容摘要 |
+|---|---|---|
+| 11 款游戏扩展审计 | [11_games_rdna4_rt_audit.md](docs/benchmarks/11_games_rdna4_rt_audit.md) | 覆盖 RE9、PRAGMATA、007、阿凡达三向 A/B（证实 DXGI 伪装触发软件 BVH 回退）、DOOM 黑暗时代、夺宝奇兵等 11 款作品 |
+| RTX Remix 实测归档 | [portal_rtx_validation.md](docs/benchmarks/portal_rtx_validation.md) | *Portal with RTX*（`20.98 → 53.36 FPS`）实测截图对照与 *Minecraft RTX* 黑贴图根因修复验证 |
+| 硬件抓帧数据汇总 | [docs/benchmarks/README.md](docs/benchmarks/README.md) | 离线 RGP / RRA / PresentMon 数据总览、CSV 与 JSON 数据集 |
+| 实机能力探针报告 | [rx9070xt_capability_probe.md](docs/benchmarks/rx9070xt_capability_probe.md) | RX 9070 XT（Adrenalin `26.11.2`）Vulkan 与 D3D12 光追扩展能力实测 |
+
+---
+
+## 开源许可与署名要求
+
+本项目采用 **[Apache License 2.0](LICENSE)** 授权发布（`Copyright © 2026 TheAutomatic`）。  
+根据 Apache-2.0 第 4(d) 条规定，任何二次分发、修改或重新打包发布均须保留 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE) 文件中的版权和归属声明。
