@@ -100,6 +100,7 @@ bool g_hooks_installed = false;
 
 // Immutable-per-slot lock-free snapshot used during ExitProcess (DLL_PROCESS_DETACH lpvReserved != nullptr).
 wchar_t g_summary_path_w[32768]{};
+wchar_t g_exit_tmp_path_w[32768]{};
 char g_json_prefix_buf[2][kMaxJsonPrefixBytes]{};
 size_t g_json_prefix_len[2]{};
 std::atomic<int> g_json_prefix_active{-1};
@@ -446,14 +447,18 @@ void FlushDx12SummaryLockFreeOnProcessDetach() noexcept {
     AppendSummaryCounterTail(w, hooks_installed, rt_tier, tlas, blas, dispatch, state_objs, rq_psos,
                              tlas_srvs);
 
-    HANDLE hf = CreateFileW(g_summary_path_w, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE hf = CreateFileW(g_exit_tmp_path_w, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hf == INVALID_HANDLE_VALUE) {
         return;
     }
     DWORD written = 0;
-    WriteFile(hf, out, static_cast<DWORD>(w.len), &written, nullptr);
+    const bool complete = WriteFile(hf, out, static_cast<DWORD>(w.len), &written, nullptr) &&
+                          written == w.len;
     CloseHandle(hf);
+    if (!complete || !MoveFileExW(g_exit_tmp_path_w, g_summary_path_w, MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(g_exit_tmp_path_w);
+    }
 }
 
 bool HasRayQueryInBytecode(const D3D12_SHADER_BYTECODE& bc) noexcept {
@@ -601,7 +606,7 @@ void STDMETHODCALLTYPE HookDispatchRays(ID3D12GraphicsCommandList4* This,
     }
 }
 
-bool IsVtableWritableCheck(void** vtbl, size_t index) noexcept {
+DWORD WritableVtableProtection(void** vtbl, size_t index) noexcept {
     if (!vtbl) {
         return false;
     }
@@ -609,7 +614,12 @@ bool IsVtableWritableCheck(void** vtbl, size_t index) noexcept {
     if (VirtualQuery(&vtbl[index], &mbi, sizeof(mbi)) == 0) {
         return false;
     }
-    return mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0;
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        return 0;
+    }
+    constexpr DWORD executable = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                                 PAGE_EXECUTE_WRITECOPY;
+    return (mbi.Protect & executable) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
 }
 
 bool PinProbeModule() noexcept {
@@ -625,15 +635,15 @@ bool PatchVtableSlotAtomic(void** vtbl,
                            size_t index,
                            void* hook_fn,
                            std::atomic<void*>& orig_slot) noexcept {
-    if (!vtbl || !hook_fn || !IsProbeRecording() || !IsVtableWritableCheck(vtbl, index) ||
-        !PinProbeModule()) {
+    const DWORD protection = WritableVtableProtection(vtbl, index);
+    if (!protection || !hook_fn || !IsProbeRecording() || !PinProbeModule()) {
         return false;
     }
     if (vtbl[index] == hook_fn) {
         return true;
     }
     DWORD old_protect = 0;
-    if (!VirtualProtect(&vtbl[index], sizeof(void*), PAGE_READWRITE, &old_protect)) {
+    if (!VirtualProtect(&vtbl[index], sizeof(void*), protection, &old_protect)) {
         return false;
     }
 
@@ -668,8 +678,7 @@ bool TryInstallDx12Hooks() noexcept {
         return false;
     }
     HMODULE d3d12_mod = GetModuleHandleW(L"d3d12.dll");
-    HMODULE core_mod = GetModuleHandleW(L"D3D12Core.dll");
-    if (!d3d12_mod || !core_mod) {
+    if (!d3d12_mod) {
         return false;
     }
 
@@ -931,46 +940,42 @@ bool TryInstallDx12Hooks() noexcept {
 DWORD WINAPI ProbeThreadMain(LPVOID param) {
     HMODULE self_mod = reinterpret_cast<HMODULE>(param);
 
+    const std::string proc_name = GetCurrentExecutableUtf8();
+    const rdna4::DiagConfig cfg = rdna4::LoadDiagConfig();
+    if (cfg.mode == rdna4::DiagMode::kOff || !rdna4::DoesDiagTargetMatch(cfg, proc_name) ||
+        cfg.output_dir.empty() || !IsProbeRecording()) {
+        FreeLibraryAndExitThread(self_mod, 0);
+        return 0;
+    }
+    const std::string token = rdna4::SanitizeDiagFileToken(proc_name);
+    const std::string file_name =
+        "dx12_rt_summary_" + token + "_" + std::to_string(rdna4::GetCurrentPidPortable()) + ".json";
+    EnterCriticalSection(&g_state_cs);
+    g_diag_config = cfg;
+    g_process_name = proc_name;
+    g_summary_path = rdna4::JoinPathPortable(cfg.output_dir, file_name);
+    LeaveCriticalSection(&g_state_cs);
+
     // Prepare destination directory & lock-free termination path outside DllMain.
     rdna4::EnsureDirectoryRecursive(g_diag_config.output_dir);
     const std::wstring wsummary = rdna4::Utf8ToWidePortable(g_summary_path);
-    if (!wsummary.empty() && wsummary.size() < (sizeof(g_summary_path_w) / sizeof(wchar_t))) {
+    const std::wstring wtmp = wsummary + L".exit.tmp";
+    if (!wsummary.empty() && wtmp.size() < (sizeof(g_exit_tmp_path_w) / sizeof(wchar_t))) {
         std::memcpy(g_summary_path_w, wsummary.c_str(), (wsummary.size() + 1) * sizeof(wchar_t));
+        std::memcpy(g_exit_tmp_path_w, wtmp.c_str(), (wtmp.size() + 1) * sizeof(wchar_t));
         PublishTerminationPrefixSlot(0);
     }
 
-    // Wait with exponential backoff for d3d12.dll + D3D12Core.dll, then bound hook installation attempts.
-    constexpr int kMaxHookAttempts = 10;
-    constexpr int kMaxModuleWaitMs = 60000;
-    int module_wait_elapsed_ms = 0;
     DWORD module_poll_ms = 20;
-    int hook_attempts = 0;
-    DWORD hook_backoff_ms = 20;
 
     while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
-        if (GetModuleHandleW(L"d3d12.dll") != nullptr &&
-            GetModuleHandleW(L"D3D12Core.dll") != nullptr) {
-            ++hook_attempts;
-            if (TryInstallDx12Hooks()) {
-                PublishTerminationPrefixSlot(1);
-                break;
-            }
-            if (hook_attempts >= kMaxHookAttempts) {
-                break;
-            }
-            if (WaitForSingleObject(g_stop_event, hook_backoff_ms) != WAIT_TIMEOUT) {
-                break;
-            }
-            hook_backoff_ms = (hook_backoff_ms < 500u) ? (hook_backoff_ms * 2u) : 1000u;
-            continue;
-        }
-        if (module_wait_elapsed_ms >= kMaxModuleWaitMs) {
+        if (TryInstallDx12Hooks()) {
+            PublishTerminationPrefixSlot(1);
             break;
         }
         if (WaitForSingleObject(g_stop_event, module_poll_ms) != WAIT_TIMEOUT) {
             break;
         }
-        module_wait_elapsed_ms += static_cast<int>(module_poll_ms);
         module_poll_ms = (module_poll_ms < 500u) ? (module_poll_ms * 2u) : 1000u;
     }
 
@@ -1041,23 +1046,8 @@ BOOL APIENTRY DllMain(HMODULE hinst, DWORD reason, LPVOID lpvReserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinst);
 
-        const std::string proc_name = GetCurrentExecutableUtf8();
-        const rdna4::DiagConfig cfg = rdna4::LoadDiagConfig();
-        if (cfg.mode == rdna4::DiagMode::kOff || !rdna4::DoesDiagTargetMatch(cfg, proc_name) ||
-            cfg.output_dir.empty()) {
-            return TRUE;
-        }
-
         InitializeCriticalSection(&g_state_cs);
         g_state_cs_initialized = true;
-        g_diag_config = cfg;
-        g_process_name = proc_name;
-
-        const std::string token = rdna4::SanitizeDiagFileToken(proc_name);
-        const std::string file_name =
-            "dx12_rt_summary_" + token + "_" + std::to_string(rdna4::GetCurrentPidPortable()) +
-            ".json";
-        g_summary_path = rdna4::JoinPathPortable(cfg.output_dir, file_name);
 
         g_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_dirty_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -1096,17 +1086,9 @@ BOOL APIENTRY DllMain(HMODULE hinst, DWORD reason, LPVOID lpvReserved) {
             // Dynamic FreeLibrary: NEVER WaitForSingleObject on worker threads inside Loader Lock.
             // Clean shutdown uses RedRtDx12ProbeShutdown() prior to FreeLibrary; here we only
             // close remaining handles if the worker has already exited.
-            if (!g_explicit_shutdown_done.load(std::memory_order_acquire)) {
-                if (g_state_cs_initialized) {
-                    EnterCriticalSection(&g_state_cs);
-                    HANDLE leftover_thread = g_worker_thread;
-                    g_worker_thread = nullptr;
-                    LeaveCriticalSection(&g_state_cs);
-                    if (leftover_thread) {
-                        CloseHandle(leftover_thread);
-                    }
-                }
-                FlushDx12SummaryJson();
+            if (g_worker_thread) {
+                CloseHandle(g_worker_thread);
+                g_worker_thread = nullptr;
             }
             if (g_dirty_event) {
                 CloseHandle(g_dirty_event);

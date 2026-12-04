@@ -497,8 +497,8 @@ RDNA4_TEST(DxilAndPsoStreamScanners) {
     std::memcpy(trunc_sfi0.data() + 24, &trunc_total, 4);
     EXPECT_FALSE(ScanDxbcShaderFeatures(trunc_sfi0.data(), trunc_sfi0.size()).requires_raytracing_tier_1_1);
 
-    // Win64 extended stream: AS(24: 24B), MS(25: 24B), DS2(26: 64B), RAST1(27: 48B), RAST2(28: 48B), CS(6: 24B)
-    std::vector<uint8_t> ext_stream(24 + 24 + 64 + 48 + 48 + 24, 0u);
+    // Win64 extended stream: AS, MS, DS2, RAST1, RAST2, serialized root signature, CS.
+    std::vector<uint8_t> ext_stream(24 + 24 + 64 + 48 + 48 + 24 + 24, 0u);
     size_t eoff = 0;
     auto write_e32 = [&](size_t pos, uint32_t v) { std::memcpy(ext_stream.data() + pos, &v, 4); };
     auto write_e64 = [&](size_t pos, uint64_t v) { std::memcpy(ext_stream.data() + pos, &v, 8); };
@@ -507,6 +507,7 @@ RDNA4_TEST(DxilAndPsoStreamScanners) {
     write_e32(eoff, 26u); eoff += 64;
     write_e32(eoff, 27u); eoff += 48;
     write_e32(eoff, 28u); eoff += 48;
+    write_e32(eoff, 29u); eoff += 24;
     write_e32(eoff, 6u);
     write_e64(eoff + 8, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ildb.data())));
     write_e64(eoff + 16, static_cast<uint64_t>(ildb.size()));
