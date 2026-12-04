@@ -362,6 +362,13 @@ VKAPI_ATTR VkResult VKAPI_CALL P2CreateComputePipelines(VkDevice,
 
 VKAPI_ATTR void VKAPI_CALL P2DestroyPipeline(VkDevice, VkPipeline, const VkAllocationCallbacks*) {}
 
+VKAPI_ATTR VkResult VKAPI_CALL P2GetPhysImageFormatProps2(
+    VkPhysicalDevice, const VkPhysicalDeviceImageFormatInfo2* info, VkImageFormatProperties2* props) {
+    EXPECT_TRUE((info->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0);
+    props->imageFormatProperties = {{1024, 1024, 1}, 10, 8, VK_SAMPLE_COUNT_1_BIT, 0};
+    return VK_SUCCESS;
+}
+
 VKAPI_ATTR void VKAPI_CALL P2GetPhysFormatProps(VkPhysicalDevice,
                                                 VkFormat format,
                                                 VkFormatProperties* pProps) {
@@ -447,6 +454,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL P2InstanceProcAddr(VkInstance, const ch
         return reinterpret_cast<PFN_vkVoidFunction>(&P2EnumDevExts);
     if (std::strcmp(pName, "vkGetPhysicalDeviceFormatProperties") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&P2GetPhysFormatProps);
+    if (std::strcmp(pName, "vkGetPhysicalDeviceImageFormatProperties2") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&P2GetPhysImageFormatProps2);
     if (std::strcmp(pName, "vkCreateDevice") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&P2CreateDevice);
     if (std::strcmp(pName, "vkCreateImage") == 0)
@@ -1535,32 +1544,32 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
 
         // Eligible RGBA8_SRGB mipmapped 2D texture -> TRUE.
         EXPECT_TRUE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &base, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &base, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Already has COLOR_ATTACHMENT_BIT -> FALSE (idempotent no-op).
         VkImageCreateInfo already = base;
         already.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &already, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &already, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // mipLevels == 1 -> FALSE.
         VkImageCreateInfo single_mip = base;
         single_mip.mipLevels = 1;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &single_mip, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &single_mip, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Compressed BC7 format (no COLOR_ATTACHMENT optimal feature) -> FALSE.
         VkImageCreateInfo bc7 = base;
         bc7.format = VK_FORMAT_BC7_UNORM_BLOCK;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &bc7, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &bc7, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Depth/stencil usage -> FALSE.
         VkImageCreateInfo depth = base;
         depth.format = VK_FORMAT_D32_SFLOAT;
         depth.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &depth, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &depth, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // External memory pNext -> FALSE.
         VkExternalMemoryImageCreateInfo ext_mem{};
@@ -1568,7 +1577,7 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
         VkImageCreateInfo ext_img = base;
         ext_img.pNext = &ext_mem;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &ext_img, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &ext_img, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // VkImageFormatListCreateInfo with non-renderable view format without EXTENDED_USAGE -> FALSE.
         const VkFormat bad_fmts[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_E5B9G9R9_UFLOAT_PACK32};
@@ -1580,7 +1589,21 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
         listed_bad.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         listed_bad.pNext = &bad_list;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &listed_bad, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &listed_bad, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+
+        listed_bad.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+        EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+            remix_prof, &listed_bad, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+        listed_bad.pNext = nullptr;
+        EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+            remix_prof, &listed_bad, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+
+        for (VkImageCreateFlags flag : {VK_IMAGE_CREATE_ALIAS_BIT, VK_IMAGE_CREATE_DISJOINT_BIT}) {
+            VkImageCreateInfo aliased_or_disjoint = base;
+            aliased_or_disjoint.flags = flag;
+            EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+                remix_prof, &aliased_or_disjoint, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+        }
 
         // VkImageFormatListCreateInfo with all renderable view formats -> TRUE.
         const VkFormat good_fmts[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
@@ -1592,13 +1615,18 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
         listed_good.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         listed_good.pNext = &good_list;
         EXPECT_TRUE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &listed_good, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &listed_good, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+
+        VkImageCreateInfo too_large = base;
+        too_large.extent.width = 2048;
+        EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+            remix_prof, &too_large, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Non-Remix backend ("native_vulkan") -> FALSE even if rule string is present.
         Wave32Profile non_remix = remix_prof;
         non_remix.backend = "native_vulkan";
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            non_remix, &base, &P2GetPhysFormatProps, g_p2.Phys()));
+            non_remix, &base, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
     }
 
     // 2. End-to-end LayerCreateImage via vkGetDeviceProcAddr & vkGetInstanceProcAddr:

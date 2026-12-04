@@ -218,10 +218,11 @@ ComputePipelineBatchPlan PlanComputePipelinesForWave32(VkDevice device,
 // VUID-vkCmdBeginRenderPass-initialLayout-00895).
 // Returns true iff adding VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT is authorized by
 // profile ("rtx_remix_mipgen_color_attachment" + dxvk_remix_translation) and valid
-// against the physical device's optimalTilingFeatures and pNext chain.
+// against the physical device's format features and combined-usage image limits.
 bool ShouldAddMipgenColorAttachmentUsage(const Wave32Profile& profile,
                                          const VkImageCreateInfo* create_info,
                                          PFN_vkGetPhysicalDeviceFormatProperties get_fmt_props,
+                                         PFN_vkGetPhysicalDeviceImageFormatProperties2 get_image_fmt_props,
                                          VkPhysicalDevice phys) noexcept;
 
 }  // namespace rdna4

@@ -911,11 +911,12 @@ ComputePipelineBatchPlan PlanComputePipelinesForWave32(VkDevice device,
 bool ShouldAddMipgenColorAttachmentUsage(const Wave32Profile& profile,
                                          const VkImageCreateInfo* create_info,
                                          PFN_vkGetPhysicalDeviceFormatProperties get_fmt_props,
+                                         PFN_vkGetPhysicalDeviceImageFormatProperties2 get_image_fmt_props,
                                          VkPhysicalDevice phys) noexcept {
     if (!profile.enabled ||
         profile.backend != "dxvk_remix_translation" ||
         !create_info ||
-        !get_fmt_props ||
+        !get_fmt_props || !get_image_fmt_props ||
         phys == VK_NULL_HANDLE) {
         return false;
     }
@@ -946,6 +947,8 @@ bool ShouldAddMipgenColorAttachmentUsage(const Wave32Profile& profile,
     }
 
     constexpr VkImageCreateFlags kDisallowedFlags =
+        VK_IMAGE_CREATE_ALIAS_BIT |
+        VK_IMAGE_CREATE_DISJOINT_BIT |
         VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT |
         VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
         VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT |
@@ -954,34 +957,17 @@ bool ShouldAddMipgenColorAttachmentUsage(const Wave32Profile& profile,
         return false;
     }
 
-    // Bounded cycle-safe walk of pNext to reject external/swapchain/stencil/DRM/usage2
-    // images and capture VkImageFormatListCreateInfo if present.
+    // Only the format list can be carried over to the image format query.
     const VkImageFormatListCreateInfo* fmt_list = nullptr;
-    try {
-        std::unordered_set<const void*> seen;
-        const auto* cur = static_cast<const VkBaseInStructure*>(create_info->pNext);
-        size_t count = 0;
-        while (cur != nullptr) {
-            if (count >= kMaxPNextScanNodes || !seen.insert(cur).second) {
-                return false;
-            }
-            switch (cur->sType) {
-                case VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO:
-                case VK_STRUCTURE_TYPE_IMAGE_STENCIL_USAGE_CREATE_INFO:
-                case VK_STRUCTURE_TYPE_IMAGE_SWAPCHAIN_CREATE_INFO_KHR:
-                case VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT:
-                case VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT:
-                    return false;
-                case VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO:
-                    fmt_list = reinterpret_cast<const VkImageFormatListCreateInfo*>(cur);
-                    break;
-                default:
-                    break;
-            }
-            cur = cur->pNext;
-            ++count;
+    if (create_info->pNext) {
+        const auto* node = static_cast<const VkBaseInStructure*>(create_info->pNext);
+        if (node->sType != VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO || node->pNext) {
+            return false;
         }
-    } catch (...) {
+        fmt_list = reinterpret_cast<const VkImageFormatListCreateInfo*>(node);
+    }
+    if ((create_info->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0 &&
+        (!fmt_list || fmt_list->viewFormatCount == 0)) {
         return false;
     }
 
@@ -992,11 +978,8 @@ bool ShouldAddMipgenColorAttachmentUsage(const Wave32Profile& profile,
         return false;
     }
 
-    // VUID-VkImageCreateInfo-pNext-01975: if VkImageFormatListCreateInfo is supplied without
-    // VK_IMAGE_CREATE_EXTENDED_USAGE_BIT, every view format must support all image usage flags.
-    if (fmt_list != nullptr &&
-        (create_info->flags & VK_IMAGE_CREATE_EXTENDED_USAGE_BIT) == 0 &&
-        fmt_list->viewFormatCount > 0) {
+    // A view can inherit the injected usage even when EXTENDED_USAGE is set.
+    if (fmt_list && fmt_list->viewFormatCount > 0) {
         if (!fmt_list->pViewFormats) {
             return false;
         }
@@ -1009,7 +992,26 @@ bool ShouldAddMipgenColorAttachmentUsage(const Wave32Profile& profile,
         }
     }
 
-    return true;
+    VkPhysicalDeviceImageFormatInfo2 query{};
+    query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2;
+    query.pNext = fmt_list;
+    query.format = create_info->format;
+    query.type = create_info->imageType;
+    query.tiling = create_info->tiling;
+    query.usage = usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    query.flags = create_info->flags;
+    VkImageFormatProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
+    if (get_image_fmt_props(phys, &query, &properties) != VK_SUCCESS) {
+        return false;
+    }
+    const auto& limits = properties.imageFormatProperties;
+    return create_info->extent.width <= limits.maxExtent.width &&
+           create_info->extent.height <= limits.maxExtent.height &&
+           create_info->extent.depth <= limits.maxExtent.depth &&
+           create_info->mipLevels <= limits.maxMipLevels &&
+           create_info->arrayLayers <= limits.maxArrayLayers &&
+           (limits.sampleCounts & create_info->samples) != 0;
 }
 
 }  // namespace rdna4

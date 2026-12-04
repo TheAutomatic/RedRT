@@ -57,6 +57,7 @@ struct InstanceDispatch {
     PFN_vkGetPhysicalDeviceFeatures2 GetPhysicalDeviceFeatures2 = nullptr;
     PFN_vkGetPhysicalDeviceFeatures2KHR GetPhysicalDeviceFeatures2KHR = nullptr;
     PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 GetPhysicalDeviceImageFormatProperties2 = nullptr;
 };
 
 struct DeviceDispatch {
@@ -64,6 +65,7 @@ struct DeviceDispatch {
     VkPhysicalDevice physical_device = VK_NULL_HANDLE;
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr = nullptr;
     PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 GetPhysicalDeviceImageFormatProperties2 = nullptr;
     PFN_vkDestroyDevice DestroyDevice = nullptr;
     PFN_vkCreateImage CreateImage = nullptr;
     PFN_vkCreateShaderModule CreateShaderModule = nullptr;
@@ -1074,6 +1076,12 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateInstance(const VkInstanceCreateInfo* p
     table.GetPhysicalDeviceFormatProperties =
         reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
             next_gipa(inst, "vkGetPhysicalDeviceFormatProperties"));
+    const char* image_format_query = app_api_version >= VK_API_VERSION_1_1
+        ? "vkGetPhysicalDeviceImageFormatProperties2"
+        : "vkGetPhysicalDeviceImageFormatProperties2KHR";
+    table.GetPhysicalDeviceImageFormatProperties2 =
+        reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(
+            next_gipa(inst, image_format_query));
 
     {
         WriteGuard guard(g_dispatch_lock);
@@ -1300,6 +1308,8 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
     dev_table.GetDeviceProcAddr = next_gdpa;
     dev_table.GetPhysicalDeviceFormatProperties =
         have_inst ? inst_table.GetPhysicalDeviceFormatProperties : nullptr;
+    dev_table.GetPhysicalDeviceImageFormatProperties2 =
+        have_inst ? inst_table.GetPhysicalDeviceImageFormatProperties2 : nullptr;
     dev_table.DestroyDevice =
         reinterpret_cast<PFN_vkDestroyDevice>(next_gdpa(dev, "vkDestroyDevice"));
     dev_table.CreateImage =
@@ -1447,6 +1457,7 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateImage(VkDevice device,
     if (profile.has_value() &&
         ShouldAddMipgenColorAttachmentUsage(*profile, pCreateInfo,
                                             table.GetPhysicalDeviceFormatProperties,
+                                            table.GetPhysicalDeviceImageFormatProperties2,
                                             table.physical_device)) {
         VkImageCreateInfo modified = *pCreateInfo;
         modified.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
