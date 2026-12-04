@@ -463,7 +463,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL P2InstanceProcAddr(VkInstance, const ch
     return nullptr;
 }
 
-VkInstance CreateP2Instance(uint32_t app_api_version = VK_API_VERSION_1_3) {
+VkInstance CreateP2Instance(uint32_t app_api_version = VK_API_VERSION_1_3,
+                            const char* engine = nullptr) {
     auto create_inst = reinterpret_cast<PFN_vkCreateInstance>(
         vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance"));
     EXPECT_TRUE(create_inst != nullptr);
@@ -471,6 +472,7 @@ VkInstance CreateP2Instance(uint32_t app_api_version = VK_API_VERSION_1_3) {
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.apiVersion = app_api_version;
+    app.pEngineName = engine;
 
     VkLayerInstanceLink tail{};
     VkLayerInstanceLink head{&tail, &P2InstanceProcAddr, nullptr};
@@ -1187,6 +1189,26 @@ RDNA4_TEST(Phase2_MixedBatchPartialSuccessAndEarlyReturnOnFailureBit) {
         EXPECT_EQ(QueryTrackedPipelineCountForTests(), size_t{3});  // +1 new valid pipeline
     }
 
+    // An ordinary Vulkan error can also leave a partially created batch.
+    {
+        g_p2.fail_slot_index = 1;
+        g_p2.fail_slot_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        VkComputePipelineCreateInfo batch[2] = {};
+        for (auto& ci : batch) {
+            ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            ci.stage.module = mod_target;
+            ci.stage.pName = "main";
+        }
+        VkPipeline pipes[2]{};
+        EXPECT_EQ(create_cp(dev, VK_NULL_HANDLE, 2, batch, nullptr, pipes),
+                  VK_ERROR_OUT_OF_DEVICE_MEMORY);
+        EXPECT_NE(pipes[0], VK_NULL_HANDLE);
+        EXPECT_EQ(pipes[1], VK_NULL_HANDLE);
+        EXPECT_EQ(QueryTrackedPipelineCountForTests(), size_t{4});
+    }
+
     std::remove(toml_path.c_str());
 }
 
@@ -1517,6 +1539,41 @@ RDNA4_TEST(Phase2_RedRtRebrandEnvPrecedenceAndLayerProperties) {
     ResetLayerStateForTests();
     std::filesystem::remove_all(tmp_new);
     std::filesystem::remove_all(tmp_legacy);
+}
+
+RDNA4_TEST(Phase2_LateRemixMatchDoesNotChangeExistingDevice) {
+    ResetLayerStateForTests();
+    g_p2.Init();
+    ProcessSnapshot snapshot;
+    snapshot.process_name = "unmatched.exe";
+    SetProcessSnapshotOverrideForTests(snapshot);
+    SetEnvOverrideForTests("REDRT_PROFILE_DIR", std::string(RDNA4_SOURCE_DIR) + "/profiles");
+    VkInstance inst = CreateP2Instance();
+    EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kDefaultPassthrough);
+    VkDevice dev = CreateP2Device(inst);
+    CreateP2Instance(VK_API_VERSION_1_3, "DXVK_Remix");
+    EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kActiveProfile);
+
+    auto create_image = reinterpret_cast<PFN_vkCreateImage>(
+        vkGetDeviceProcAddr(dev, "vkCreateImage"));
+    VkImageCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = VK_FORMAT_R8G8B8A8_SRGB;
+    ci.extent = {256, 256, 1};
+    ci.mipLevels = 9;
+    ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkImage img = VK_NULL_HANDLE;
+    EXPECT_EQ(create_image(dev, &ci, nullptr, &img), VK_SUCCESS);
+    EXPECT_EQ(g_p2.captured_image_usages[0], ci.usage);
+
+    auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(
+        vkGetInstanceProcAddr(inst, "vkDestroyInstance"));
+    destroy_instance(inst, nullptr);
+    EXPECT_EQ(create_image(dev, &ci, nullptr, &img), VK_ERROR_OUT_OF_HOST_MEMORY);
 }
 
 RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
