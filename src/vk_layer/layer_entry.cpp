@@ -870,11 +870,17 @@ bool BeginPhysicalDeviceCreate(VkInstance inst, VkPhysicalDevice phys) noexcept 
     return false;
 }
 
-void FinishUnpromisedDeviceCreate(VkInstance inst, VkPhysicalDevice phys, bool created) noexcept {
+void FinishUnpromisedDeviceCreate(VkInstance inst, VkPhysicalDevice phys, bool had_promise,
+                                  bool created) noexcept {
     WriteGuard guard(g_phys_state_lock);
     auto& rec = g_phys_records.at(MakePhysKey(inst, phys));
-    --rec.unpromised_creates_in_flight;
-    rec.unpromised_device_created |= created;
+    if (!had_promise) {
+        --rec.unpromised_creates_in_flight;
+    }
+    if (created) {
+        rec.promised_wave32 = false;
+        rec.unpromised_device_created = true;
+    }
 }
 
 bool IsPhysPromisedWave32(VkInstance inst, VkPhysicalDevice phys) noexcept {
@@ -1302,8 +1308,8 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
 
     const VkResult res = next_create_device(physicalDevice, submitted_ci, pAllocator, pDevice);
     const bool created = res == VK_SUCCESS && pDevice && *pDevice != VK_NULL_HANDLE;
-    if (have_inst && !had_phys_promise) {
-        FinishUnpromisedDeviceCreate(owning_instance, physicalDevice, created);
+    if (have_inst && !phys_promised) {
+        FinishUnpromisedDeviceCreate(owning_instance, physicalDevice, had_phys_promise, created);
     }
     if (!created) {
         // Gate #2a §1.2 & §5.2: NEVER record device state on downstream failure (allows OpenRR

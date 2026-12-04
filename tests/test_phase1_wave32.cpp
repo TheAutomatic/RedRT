@@ -853,13 +853,22 @@ RDNA4_TEST(Phase1_BrokenPromiseScenario1_CreateDeviceConflictReturnsInitFailed) 
         uint64_t payload;
     };
     UnknownPrefix unk{static_cast<VkStructureType>(1000999777), &ssc, 0x42};
+    g_p1.fail_next_create_device_result = VK_ERROR_FEATURE_NOT_PRESENT;
+    EXPECT_EQ(CreateMockDevice(inst, g_p1.Phys(0), &unk, 0, nullptr, &dev),
+              VK_ERROR_FEATURE_NOT_PRESENT);
+    get_props2(g_p1.Phys(0), &p2);
+    EXPECT_EQ(sg.subgroupSize, 32u);
+
     const VkResult res2 = CreateMockDevice(inst, g_p1.Phys(0), &unk, 0, nullptr, &dev);
     EXPECT_EQ(res2, VK_SUCCESS);
     EXPECT_NE(dev, VK_NULL_HANDLE);
-    EXPECT_EQ(g_p1.create_device_calls, 1u);
+    EXPECT_EQ(g_p1.create_device_calls, 2u);
     EXPECT_FALSE(QueryDevicePromisedWave32ForTests(dev));
     EXPECT_FALSE(ssc.subgroupSizeControl);
     EXPECT_EQ(GetHitCounters().broken_promise_hits.load(), 1u);
+    EXPECT_FALSE(QueryPhysPromisedWave32ForTests(inst, g_p1.Phys(0)));
+    get_props2(g_p1.Phys(0), &p2);
+    EXPECT_EQ(sg.subgroupSize, 64u);
 
     std::remove(marker.c_str());
 }
