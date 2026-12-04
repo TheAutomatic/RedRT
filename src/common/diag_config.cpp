@@ -19,6 +19,7 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -299,7 +300,24 @@ std::string ResolveDefaultDiagOutputDir() {
     }
     return ".\\RedRT_diag";
 #else
-    return "/tmp/redrt_diag";
+    std::string root = GetEnvString("XDG_RUNTIME_DIR");
+    if (root.empty() || root.front() != '/') {
+        root = GetEnvString("XDG_STATE_HOME");
+        if (root.empty() || root.front() != '/') {
+            const std::string home = GetEnvString("HOME");
+            if (home.empty() || home.front() != '/') {
+                return {};
+            }
+            root = JoinPathPortable(home, ".local/state");
+        }
+    }
+    const std::string path = JoinPathPortable(root, "redrt");
+    struct stat st {};
+    if (!EnsureDirectoryRecursive(path) || lstat(path.c_str(), &st) != 0 ||
+        !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0077) != 0) {
+        return {};
+    }
+    return path;
 #endif
 }
 
@@ -449,7 +467,7 @@ bool EnsureDirectoryRecursive(const std::string& dir_path) noexcept {
             if (i == dir.size() || dir[i] == '/') {
                 std::string sub = dir.substr(0, i);
                 if (!sub.empty()) {
-                    if (mkdir(sub.c_str(), 0755) != 0 && errno != EEXIST) {
+                    if (mkdir(sub.c_str(), 0700) != 0 && errno != EEXIST) {
                         return false;
                     }
                     if (stat(sub.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
@@ -470,7 +488,11 @@ bool WriteFileAtomic(const std::string& path, const std::string& content) noexce
         return false;
     }
     try {
+#if defined(_WIN32)
         const size_t slash = path.find_last_of("\\/");
+#else
+        const size_t slash = path.find_last_of('/');
+#endif
         if (slash != std::string::npos && slash > 0) {
             std::string parent = path.substr(0, slash);
 #if defined(_WIN32)
@@ -532,8 +554,15 @@ bool WriteFileAtomic(const std::string& path, const std::string& content) noexce
         }
         return true;
 #else
-        FILE* fp = std::fopen(tmp_path.c_str(), "wb");
+        const int fd = open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                            0600);
+        if (fd < 0) {
+            return false;
+        }
+        FILE* fp = fdopen(fd, "wb");
         if (!fp) {
+            close(fd);
+            std::remove(tmp_path.c_str());
             return false;
         }
         const size_t written =

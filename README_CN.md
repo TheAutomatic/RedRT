@@ -86,6 +86,8 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
 
 配置文件位于 `%LOCALAPPDATA%\RedRT\diag.toml`（Linux：`~/.config/redrt/diag.toml`），也支持通过环境变量 `REDRT_DIAG_MODE`、`REDRT_DIAG_DIR`、`REDRT_DIAG_TARGET`、`REDRT_DIAG_FLUSH_SEC`、`REDRT_DIAG_CONFIG` 覆盖：
 
+Linux 诊断文件默认保存在 `$XDG_RUNTIME_DIR` 下的私有 `redrt` 子目录；未设置时使用 `$XDG_STATE_HOME`（默认为 `~/.local/state`）。日志与审计文件达到 16 MiB 后停止追加；移动或删除文件即可恢复记录。
+
 | 档位 | 对游戏帧率影响 | 行为机制 |
 |---|---|---|
 | **`off`** *(默认)* | **不采集光追遥测** | Vulkan 光追命令绕过本层，但核心 Vulkan 调用仍经过本层，匹配的配置仍可应用修复。DX12 探针不安装 Hook。 |

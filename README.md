@@ -86,6 +86,8 @@ Mesa RADV defaults to `subgroupSize = 64` on RDNA 2 / 3 / 3.5 / 4 (`min = 32, ma
 
 Configure diagnostics in `%LOCALAPPDATA%\RedRT\diag.toml` (Linux: `~/.config/redrt/diag.toml`) or via environment variables (`REDRT_DIAG_MODE`, `REDRT_DIAG_DIR`, `REDRT_DIAG_TARGET`, `REDRT_DIAG_FLUSH_SEC`, `REDRT_DIAG_CONFIG`).
 
+On Linux, diagnostics default to a private `redrt` subdirectory of `$XDG_RUNTIME_DIR`, or of `$XDG_STATE_HOME` (default: `~/.local/state`) when no runtime directory is set. Append-only log and audit files stop accepting new records at 16 MiB; move or remove the file to resume recording.
+
 | Mode | Performance Cost | Behavior |
 |---|---|---|
 | **`off`** *(default)* | **No RT telemetry** | Vulkan RT commands bypass RedRT; core Vulkan dispatch still passes through layer intercepts, and matched profiles can still apply fixes. The DX12 probe does not install hooks. |

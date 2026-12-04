@@ -15,6 +15,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -425,6 +426,49 @@ RDNA4_TEST(DiagConfigPrecedenceAndEscaping) {
     std::remove(cfg_path.c_str());
     ResetLayerStateForTests();
 }
+
+#if !defined(_WIN32)
+RDNA4_TEST(LinuxDiagFilesArePrivateAndAuditRejectsSymlinksAndFullFiles) {
+    char root[] = "/tmp/redrt_diag_test_XXXXXX";
+    if (!mkdtemp(root)) {
+        EXPECT_TRUE(false);
+        return;
+    }
+    SetEnvOverrideForTests("XDG_RUNTIME_DIR", root);
+    const std::string diag_dir = JoinPathPortable(root, "redrt");
+    EXPECT_EQ(ResolveDefaultDiagOutputDir(), diag_dir);
+    struct stat st {};
+    EXPECT_EQ(stat(diag_dir.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0700u);
+
+    const std::string target = JoinPathPortable(diag_dir, "target");
+    const std::string audit = JoinPathPortable(diag_dir, "audit.jsonl");
+    EXPECT_TRUE(WriteFileAtomic(target, "keep"));
+    EXPECT_EQ(stat(target.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600u);
+    EXPECT_EQ(symlink(target.c_str(), audit.c_str()), 0);
+    SetAuditFilePathForTests(audit);
+    EXPECT_TRUE(WriteAuditJsonlRecord({}).empty());
+    EXPECT_EQ(ReadWholeFile(target), std::string("keep"));
+    std::remove(audit.c_str());
+
+    EXPECT_EQ(WriteAuditJsonlRecord({}), audit);
+    constexpr off_t cap = 16 * 1024 * 1024;
+    EXPECT_EQ(truncate(audit.c_str(), cap), 0);
+    EXPECT_TRUE(WriteAuditJsonlRecord({}).empty());
+    EXPECT_EQ(stat(audit.c_str(), &st), 0);
+    EXPECT_EQ(st.st_size, cap);
+
+    std::remove(audit.c_str());
+    std::remove(target.c_str());
+    rmdir(diag_dir.c_str());
+    EXPECT_EQ(symlink(root, diag_dir.c_str()), 0);
+    EXPECT_TRUE(ResolveDefaultDiagOutputDir().empty());
+    std::remove(diag_dir.c_str());
+    rmdir(root);
+    ResetLayerStateForTests();
+}
+#endif
 
 RDNA4_TEST(DxilAndPsoStreamScanners) {
     auto yes = BuildSyntheticDxbc(true, true, kD3dShaderRequiresRaytracingTier11 | 0x4u);

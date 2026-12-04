@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <unordered_map>
 
 #if defined(_WIN32)
@@ -15,6 +16,8 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -48,7 +51,11 @@ void EnsureLoggerInitializedLocked() noexcept {
 }
 
 void EnsureParentDirectoryExists(const std::string& file_path) noexcept {
+#if defined(_WIN32)
     const size_t slash = file_path.find_last_of("\\/");
+#else
+    const size_t slash = file_path.find_last_of('/');
+#endif
     if (slash == std::string::npos || slash == 0) {
         return;
     }
@@ -59,6 +66,38 @@ void EnsureParentDirectoryExists(const std::string& file_path) noexcept {
     }
 #endif
     EnsureDirectoryRecursive(parent);
+}
+
+bool AppendLogLine(const std::string& path, std::string_view line) noexcept {
+    EnsureParentDirectoryExists(path);
+#if defined(_WIN32)
+    std::FILE* fp = OpenFileUtf8Portable(path, "ab");
+#else
+    const int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC |
+                                         O_NONBLOCK, 0600);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat st {};
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1) {
+        close(fd);
+        return false;
+    }
+    std::FILE* fp = fdopen(fd, "ab");
+    if (!fp) {
+        close(fd);
+    }
+#endif
+    if (!fp) {
+        return false;
+    }
+    constexpr long kMaxLogBytes = 16 * 1024 * 1024;
+    const long size = std::fseek(fp, 0, SEEK_END) == 0 ? std::ftell(fp) : -1;
+    const bool written = size >= 0 && size <= kMaxLogBytes &&
+                         line.size() <= static_cast<size_t>(kMaxLogBytes - size) &&
+                         std::fwrite(line.data(), 1, line.size(), fp) == line.size();
+    const bool closed = std::fclose(fp) == 0;
+    return written && closed;
 }
 
 #if defined(_WIN32)
@@ -101,7 +140,8 @@ std::string ResolveAuditPathLocked() {
 #if defined(_WIN32)
     return JoinPathPortable(GetTempPathUtf8Portable(), name_buf);
 #else
-    return std::string("/tmp/") + name_buf;
+    const std::string dir = ResolveDefaultDiagOutputDir();
+    return dir.empty() ? std::string{} : JoinPathPortable(dir, name_buf);
 #endif
 }
 
@@ -123,7 +163,8 @@ std::string ResolveMarkerPathLocked() {
 #if defined(_WIN32)
     return JoinPathPortable(GetTempPathUtf8Portable(), name_buf);
 #else
-    return std::string("/tmp/") + name_buf;
+    const std::string dir = ResolveDefaultDiagOutputDir();
+    return dir.empty() ? std::string{} : JoinPathPortable(dir, name_buf);
 #endif
 }
 
@@ -345,17 +386,9 @@ std::string WriteAuditJsonlRecord(const AuditPipelineRecord& rec) noexcept {
         WriteGuard guard(g_log_lock);
         EnsureLoggerInitializedLocked();
         const std::string audit_path = ResolveAuditPathLocked();
-        if (!audit_path.empty()) {
-            EnsureParentDirectoryExists(audit_path);
-            std::FILE* fp = OpenFileUtf8Portable(audit_path, "a");
-            if (fp) {
-                const bool write_ok = (std::fputs(line.c_str(), fp) != EOF);
-                const bool close_ok = (std::fclose(fp) == 0);
-                if (write_ok && close_ok) {
-                    written_path = audit_path;
-                    GetHitCounters().audit_records_emitted.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
+        if (!audit_path.empty() && AppendLogLine(audit_path, line)) {
+            written_path = audit_path;
+            GetHitCounters().audit_records_emitted.fetch_add(1, std::memory_order_relaxed);
         }
     } catch (...) {
         // Never throw or terminate host process.
@@ -381,12 +414,7 @@ void LogMessage(const char* level, const char* fmt, ...) noexcept {
     std::fflush(stderr);
 
     if (!g_log_file_path.empty()) {
-        EnsureParentDirectoryExists(g_log_file_path);
-        std::FILE* fp = OpenFileUtf8Portable(g_log_file_path, "a");
-        if (fp) {
-            std::fputs(line, fp);
-            std::fclose(fp);
-        }
+        AppendLogLine(g_log_file_path, line);
     }
 }
 
@@ -403,21 +431,18 @@ std::string RecordBrokenPromiseDiagnostic(const char* stage,
             EnsureLoggerInitializedLocked();
             marker_path = ResolveMarkerPathLocked();
             if (!marker_path.empty()) {
-                EnsureParentDirectoryExists(marker_path);
-                std::FILE* fp = OpenFileUtf8Portable(marker_path, "a");
-                if (fp) {
-                    const int print_rc = std::fprintf(
-                        fp,
-                        "FATAL_PROMISE_BROKEN pid=%u stage=%s vk_result=%d profile=%s reason=%s\n",
-                        GetCurrentProcessIdPortable(),
-                        stage ? stage : "unknown",
-                        vk_result,
-                        profile_id ? profile_id : "",
-                        reason ? reason : "unspecified");
-                    const int close_rc = std::fclose(fp);
-                    if (print_rc >= 0 && close_rc == 0) {
-                        written_path = marker_path;
-                    }
+                char line[2304];
+                const int len = std::snprintf(
+                    line, sizeof(line),
+                    "FATAL_PROMISE_BROKEN pid=%u stage=%s vk_result=%d profile=%s reason=%s\n",
+                    GetCurrentProcessIdPortable(),
+                    stage ? stage : "unknown",
+                    vk_result,
+                    profile_id ? profile_id : "",
+                    reason ? reason : "unspecified");
+                if (len >= 0 && static_cast<size_t>(len) < sizeof(line) &&
+                    AppendLogLine(marker_path, std::string_view(line, static_cast<size_t>(len)))) {
+                    written_path = marker_path;
                 }
             }
         }

@@ -25,7 +25,7 @@ DiagMode ParseDiagMode(const std::string& value) noexcept;
 // Resolves %LOCALAPPDATA%\RedRT\diag.toml on Windows or ~/.config/redrt/diag.toml on POSIX.
 std::string ResolveDefaultDiagConfigPath();
 
-// Resolves %LOCALAPPDATA%\RedRT\diag on Windows or /tmp/redrt_diag on POSIX.
+// Resolves %LOCALAPPDATA%\RedRT\diag on Windows or a private XDG directory on POSIX.
 std::string ResolveDefaultDiagOutputDir();
 
 // Loads diagnostic config with precedence:
