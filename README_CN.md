@@ -76,7 +76,7 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
    sh ./uninstall_user_layer.sh            # 加 --purge 可一并清除 ~/.config/redrt/ 诊断配置与日志
    ```
 
-> 推荐搭配 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** 的 Linux 版（与 Mesa RADV + OpenRR 配合）完成光追重建与 Wave32 稀疏光追全链路部署。Flatpak 版 Steam 若走容器沙盒，需先将 `~/.local/share/redrt` 与 `~/.local/share/vulkan/implicit_layer.d` 纳入权限或改用原生系统包版 Steam。
+> 内置 RTX Remix 配置的 Wave32 驱动范围仅适用于 AMD Adrenalin，不适用于 Mesa RADV。要在 RADV 上回报 Wave32，需使用设有 `driver_family = "mesa_radv"` 和已验证 Mesa 版本范围的自定义配置。光追重建仍可使用 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** 的 Linux 版搭配 Mesa RADV 和 OpenRR。Flatpak 版 Steam 若走容器沙盒，需先将 `~/.local/share/redrt` 与 `~/.local/share/vulkan/implicit_layer.d` 纳入权限或改用原生系统包版 Steam。
 
 ---
 

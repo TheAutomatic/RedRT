@@ -76,7 +76,7 @@ Mesa RADV defaults to `subgroupSize = 64` on RDNA 2 / 3 / 3.5 / 4 (`min = 32, ma
    sh ./uninstall_user_layer.sh            # add --purge to also delete ~/.config/redrt/
    ```
 
-> Pair with the Linux version of **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** (plus Mesa RADV with OpenRR) for Ray Reconstruction + RedRT Wave32 sparse RT end-to-end. For Flatpak Steam containers, use host Steam/native Vulkan paths or expose `~/.local/share/redrt` and `~/.local/share/vulkan/implicit_layer.d` via `--filesystem`.
+> The bundled RTX Remix profile's Wave32 driver range is for AMD Adrenalin, not Mesa RADV. On RADV, Wave32 reporting requires a custom profile with `driver_family = "mesa_radv"` and a verified Mesa version range. The Linux **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** can still be used with Mesa RADV and OpenRR for Ray Reconstruction. For Flatpak Steam containers, use host Steam/native Vulkan paths or expose `~/.local/share/redrt` and `~/.local/share/vulkan/implicit_layer.d` via `--filesystem`.
 
 ---
 
