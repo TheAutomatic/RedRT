@@ -1200,7 +1200,7 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
     }
 
     const auto profile = GetActiveWave32Profile();
-    const bool phys_promised =
+    bool phys_promised =
         have_inst && profile.has_value() && profile->enabled &&
         IsPhysPromisedWave32(owning_instance, physicalDevice);
 
@@ -1213,8 +1213,13 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
         caps = ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice);
         plan = PrepareDeviceCreateInfoForWave32(pCreateInfo, caps, caps.effective_api_version);
 
-        if (plan.status != DeviceCreateRewriteStatus::kIdempotentNoCopy &&
-            plan.status != DeviceCreateRewriteStatus::kModified) {
+        if (plan.status == DeviceCreateRewriteStatus::kUnknownPrefix) {
+            phys_promised = false;
+            GetHitCounters().device_wave32_passthrough_hits.fetch_add(1, std::memory_order_relaxed);
+            LogMessage("WARN", "vkCreateDevice preserving unknown feature chain (phys=%p, reason=%s)",
+                       static_cast<void*>(physicalDevice), plan.detail_reason.c_str());
+        } else if (plan.status != DeviceCreateRewriteStatus::kIdempotentNoCopy &&
+                   plan.status != DeviceCreateRewriteStatus::kModified) {
             // Gate #2a §1.4.1 broken-promise contract:
             // NEVER silently passthrough a non-Wave32 device when phys_promised_wave32 == true!
             RecordBrokenPromiseDiagnostic("vkCreateDevice",
@@ -1222,9 +1227,10 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
                                           profile->profile_id.c_str(),
                                           plan.detail_reason.c_str());
             return VK_ERROR_INITIALIZATION_FAILED;
+        } else {
+            submitted_ci = &plan.modified_ci;
+            used_wave32_plan = true;
         }
-        submitted_ci = &plan.modified_ci;
-        used_wave32_plan = true;
     } else if (have_inst && profile.has_value() && profile->enabled &&
                !profile->report_subgroup_size_32) {
         // Non-promised opt-in profile (e.g., future SHA-256 override without spoof):

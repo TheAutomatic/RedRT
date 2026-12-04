@@ -85,7 +85,8 @@ struct DeviceWave32State {
 enum class DeviceCreateRewriteStatus {
     kIdempotentNoCopy,     // Features already VK_TRUE (and ext satisfied) -> zero-copy pNext
     kModified,             // Safely enabled via prefix-copy / prepend / extension append
-    kConflict,             // Cycle / unknown prefix node / promoted feature conflict / illegal dup
+    kUnknownPrefix,        // Valid chain with a prefix struct the layer cannot safely copy
+    kConflict,             // Cycle / promoted feature conflict / illegal duplicate
     kMissingExtension,     // effective_api_version < 1.3 and physical device lacks EXT
     kUnsupportedHardware,  // Physical device lacks subgroupSizeControl or computeFullSubgroups
 };

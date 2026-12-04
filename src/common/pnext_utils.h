@@ -14,6 +14,7 @@ enum class PNextPrefixCopyStatus {
     kEmptyChain,
     kNoTargetPresent,
     kCopiedPrefix,
+    kUnknownPrefix,
     kConflictSafePassthrough,
 };
 
@@ -51,9 +52,8 @@ public:
     // Copies nodes [0..last_target_index] if all nodes in that prefix have known
     // sizes and no cycles, conflict pairs, or illegal duplicate sTypes exist.
     // Unknown sType nodes strictly AFTER last_target_index are attached read-only
-    // via original pointer. If an unknown sType appears BEFORE a target node, or if
-    // a conflict pair / illegal duplicate is detected anywhere in the chain, returns
-    // kConflictSafePassthrough so the caller can act per policy (passthrough or broken-promise).
+    // via original pointer. An unknown sType in the prefix returns kUnknownPrefix;
+    // conflict pairs and illegal duplicates anywhere return kConflictSafePassthrough.
     static PNextPrefixCopyStatus Build(
         const void* original_head,
         const std::vector<VkStructureType>& target_stypes,

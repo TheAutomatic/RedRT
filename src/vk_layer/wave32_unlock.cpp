@@ -435,7 +435,9 @@ DeviceCreateRewritePlan PrepareDeviceCreateInfoForWave32(const VkDeviceCreateInf
             kPromotedConflicts,
             plan.prefix_copy);
         if (copy_status != PNextPrefixCopyStatus::kCopiedPrefix) {
-            plan.status = DeviceCreateRewriteStatus::kConflict;
+            plan.status = copy_status == PNextPrefixCopyStatus::kUnknownPrefix
+                              ? DeviceCreateRewriteStatus::kUnknownPrefix
+                              : DeviceCreateRewriteStatus::kConflict;
             plan.detail_reason =
                 "unable to safely prefix-copy pNext up to VkPhysicalDeviceVulkan13Features "
                 "(unknown prefix node or conflict)";
@@ -476,7 +478,9 @@ DeviceCreateRewritePlan PrepareDeviceCreateInfoForWave32(const VkDeviceCreateInf
             kPromotedConflicts,
             plan.prefix_copy);
         if (copy_status != PNextPrefixCopyStatus::kCopiedPrefix) {
-            plan.status = DeviceCreateRewriteStatus::kConflict;
+            plan.status = copy_status == PNextPrefixCopyStatus::kUnknownPrefix
+                              ? DeviceCreateRewriteStatus::kUnknownPrefix
+                              : DeviceCreateRewriteStatus::kConflict;
             plan.detail_reason =
                 "unable to safely prefix-copy pNext up to "
                 "VkPhysicalDeviceSubgroupSizeControlFeatures (unknown prefix node or conflict)";
