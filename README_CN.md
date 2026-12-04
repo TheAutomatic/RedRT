@@ -55,7 +55,7 @@
    - 写入 64 位用户注册表 `HKCU\SOFTWARE\Khronos\Vulkan\ImplicitLayers`（`REG_DWORD = 0`）。
 3. 如需卸载，运行 **`uninstall_user_layer.cmd`** 即可清理注册表与层文件。
 
-> 开发者如需显式按需启用而非全局隐式加载，可使用 [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) 搭配环境变量 `REDRT_ENABLE=1`。
+> 将 [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) 注册为显式层后，可按进程设置 `VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock`（旧版加载器使用 `VK_INSTANCE_LAYERS=VK_LAYER_REDRT_unlock`）。对于隐式层，请使用确切的 `REDRT_DISABLE=1` 阻止加载；其他真值可能只会停用已加载的 RedRT。
 
 ---
 
@@ -68,7 +68,7 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
    ```sh
    sh ./install_user_layer.sh              # 默认写入 ~/.local/share/vulkan/implicit_layer.d/ 自动生效
    # 或改用显式按需模式：
-   sh ./install_user_layer.sh --explicit   # 写入 explicit_layer.d/，游玩时加 REDRT_ENABLE=1
+   sh ./install_user_layer.sh --explicit   # 游玩时设置 VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock
    ```
    二进制与 `profiles/*.toml` 会安装到 `${XDG_DATA_HOME:-$HOME/.local/share}/redrt/`（`redrt_layer.so` 通过 `dladdr()` 自动定位同级 `profiles/`）。
 3. 卸载清理：

@@ -55,7 +55,7 @@ Because RTX Remix sparse ray-tracing acceleration works together with **OpenRR**
    - Registers 64-bit `HKCU\SOFTWARE\Khronos\Vulkan\ImplicitLayers` (`REG_DWORD = 0`).
 3. Run **`uninstall_user_layer.cmd`** to remove the registry registration and `%LOCALAPPDATA%\RedRT\` cleanly.
 
-> Developers who prefer explicit opt-in loading over an always-registered implicit layer can use [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) and enable it per process with `REDRT_ENABLE=1`.
+> Developers who register [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) as an explicit layer can enable it per process with `VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock` (or `VK_INSTANCE_LAYERS=VK_LAYER_REDRT_unlock` on older loaders). For the implicit layer, use exactly `REDRT_DISABLE=1` to bypass loading; other truthy values may only disable RedRT after it has loaded.
 
 ---
 
@@ -68,7 +68,7 @@ Mesa RADV defaults to `subgroupSize = 64` on RDNA 2 / 3 / 3.5 / 4 (`min = 32, ma
    ```sh
    sh ./install_user_layer.sh              # auto-start implicit layer (~/.local/share/vulkan/implicit_layer.d/)
    # or:
-   sh ./install_user_layer.sh --explicit   # explicit opt-in (~/.local/share/vulkan/explicit_layer.d/, use REDRT_ENABLE=1)
+   sh ./install_user_layer.sh --explicit   # use VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock
    ```
    Files are staged under `${XDG_DATA_HOME:-$HOME/.local/share}/redrt/` (`redrt_layer.so` resolves sibling `profiles/` automatically via `dladdr()`).
 3. Uninstall cleanly with:

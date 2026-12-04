@@ -15,8 +15,9 @@ Installs RedRT (redrt_layer.so + profiles) to ${XDG_DATA_HOME:-$HOME/.local/shar
 and registers VK_LAYER_REDRT_unlock.json in user Vulkan layer directories (no sudo needed).
 
 Options:
-  --explicit   Register under explicit_layer.d (requires REDRT_ENABLE=1 per game)
-               instead of implicit_layer.d (auto-loaded with 0 overhead when unmatched).
+  --explicit   Register under explicit_layer.d (enable with
+               VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock per game)
+               instead of auto-loading from implicit_layer.d.
 EOF
             exit 0
             ;;
@@ -105,5 +106,5 @@ echo "  Manifest: $DEST_JSON"
 if [ "$MODE" = "implicit" ]; then
     echo "  Bypass  : REDRT_DISABLE=1 <command>"
 else
-    echo "  Enable  : REDRT_ENABLE=1 <command>"
+    echo "  Enable  : VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock <command>"
 fi
