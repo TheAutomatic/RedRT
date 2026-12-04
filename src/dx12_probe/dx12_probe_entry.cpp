@@ -73,14 +73,6 @@ using PFN_BuildRaytracingAS = void(STDMETHODCALLTYPE*)(
 using PFN_DispatchRays =
     void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList4*, const D3D12_DISPATCH_RAYS_DESC*);
 
-struct PatchedVtableRecord {
-    void** vtbl = nullptr;
-    size_t index = 0;
-    void* hook_fn = nullptr;
-    void* orig_fn = nullptr;
-};
-
-constexpr size_t kMaxPatchedSlots = 32;
 constexpr size_t kMaxJsonPrefixBytes = 2048;
 
 CRITICAL_SECTION g_state_cs;
@@ -93,12 +85,6 @@ std::atomic<bool> g_shutdown_started{false};
 std::atomic<bool> g_explicit_shutdown_done{false};
 std::atomic<bool> g_first_rt_signaled{false};
 std::atomic<bool> g_hooks_stopping{false};
-std::atomic<uint64_t> g_active_hook_calls{0};
-
-struct ScopedHookCall {
-    ScopedHookCall() noexcept { g_active_hook_calls.fetch_add(1, std::memory_order_acq_rel); }
-    ~ScopedHookCall() noexcept { g_active_hook_calls.fetch_sub(1, std::memory_order_acq_rel); }
-};
 
 rdna4::DiagConfig g_diag_config;
 std::string g_process_name;
@@ -138,8 +124,9 @@ std::atomic<void*> g_orig_create_state_obj[2]{};
 std::atomic<void*> g_orig_build_as[2]{};
 std::atomic<void*> g_orig_dispatch_rays[2]{};
 
-PatchedVtableRecord g_patched_slots[kMaxPatchedSlots]{};
-size_t g_patched_count = 0;
+bool IsProbeRecording() noexcept {
+    return !g_hooks_stopping.load(std::memory_order_acquire);
+}
 
 struct StackWriter {
     char* dst;
@@ -483,14 +470,13 @@ HRESULT STDMETHODCALLTYPE HookCreateGraphicsPipelineState(
     const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pDesc,
     REFIID riid,
     void** ppPipelineState) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreateGraphicsPipelineState>(
         g_orig_create_gfx_pso[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppPipelineState);
-    if (SUCCEEDED(hr) && pDesc) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc) {
         if (HasRayQueryInBytecode(pDesc->VS) || HasRayQueryInBytecode(pDesc->PS) ||
             HasRayQueryInBytecode(pDesc->DS) || HasRayQueryInBytecode(pDesc->HS) ||
             HasRayQueryInBytecode(pDesc->GS)) {
@@ -507,14 +493,13 @@ HRESULT STDMETHODCALLTYPE HookCreateComputePipelineState(
     const D3D12_COMPUTE_PIPELINE_STATE_DESC* pDesc,
     REFIID riid,
     void** ppPipelineState) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreateComputePipelineState>(
         g_orig_create_cs_pso[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppPipelineState);
-    if (SUCCEEDED(hr) && pDesc && HasRayQueryInBytecode(pDesc->CS)) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc && HasRayQueryInBytecode(pDesc->CS)) {
         g_rayquery_psos.fetch_add(1, std::memory_order_relaxed);
         SignalFirstRtActivity();
     }
@@ -526,8 +511,8 @@ void STDMETHODCALLTYPE HookCreateShaderResourceView(ID3D12Device* This,
                                                     ID3D12Resource* pResource,
                                                     const D3D12_SHADER_RESOURCE_VIEW_DESC* pDesc,
                                                     D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor) {
-    ScopedHookCall hook_guard;
-    if (pDesc && pDesc->ViewDimension == D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE) {
+    if (IsProbeRecording() && pDesc &&
+        pDesc->ViewDimension == D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE) {
         g_tlas_srvs.fetch_add(1, std::memory_order_relaxed);
         SignalFirstRtActivity();
     }
@@ -543,14 +528,14 @@ HRESULT STDMETHODCALLTYPE HookCreatePipelineState(ID3D12Device2* This,
                                                   const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc,
                                                   REFIID riid,
                                                   void** ppPipelineState) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreatePipelineState>(
         g_orig_create_pso_stream[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppPipelineState);
-    if (SUCCEEDED(hr) && pDesc && pDesc->pPipelineStateSubobjectStream && pDesc->SizeInBytes >= 8) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc &&
+        pDesc->pPipelineStateSubobjectStream && pDesc->SizeInBytes >= 8) {
         if (rdna4::ScanD3d12PipelineStateStreamForRayQuery(pDesc->pPipelineStateSubobjectStream,
                                                          pDesc->SizeInBytes)) {
             g_rayquery_psos.fetch_add(1, std::memory_order_relaxed);
@@ -565,14 +550,14 @@ HRESULT STDMETHODCALLTYPE HookCreateStateObject(ID3D12Device5* This,
                                                 const D3D12_STATE_OBJECT_DESC* pDesc,
                                                 REFIID riid,
                                                 void** ppStateObject) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreateStateObject>(
         g_orig_create_state_obj[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppStateObject);
-    if (SUCCEEDED(hr) && pDesc && pDesc->Type == D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc &&
+        pDesc->Type == D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE) {
         g_rt_state_objects.fetch_add(1, std::memory_order_relaxed);
         SignalFirstRtActivity();
     }
@@ -585,8 +570,7 @@ void STDMETHODCALLTYPE HookBuildRaytracingAS(
     const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc,
     UINT NumPostbuildInfoDescs,
     const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pPostbuildInfoDescs) {
-    ScopedHookCall hook_guard;
-    if (pDesc) {
+    if (IsProbeRecording() && pDesc) {
         if (pDesc->Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL) {
             g_tlas_builds.fetch_add(1, std::memory_order_relaxed);
             SignalFirstRtActivity();
@@ -606,9 +590,10 @@ void STDMETHODCALLTYPE HookBuildRaytracingAS(
 template <size_t Slot>
 void STDMETHODCALLTYPE HookDispatchRays(ID3D12GraphicsCommandList4* This,
                                         const D3D12_DISPATCH_RAYS_DESC* pDesc) {
-    ScopedHookCall hook_guard;
-    g_dispatch_rays.fetch_add(1, std::memory_order_relaxed);
-    SignalFirstRtActivity();
+    if (IsProbeRecording()) {
+        g_dispatch_rays.fetch_add(1, std::memory_order_relaxed);
+        SignalFirstRtActivity();
+    }
     auto orig = reinterpret_cast<PFN_DispatchRays>(
         g_orig_dispatch_rays[Slot].load(std::memory_order_acquire));
     if (orig) {
@@ -627,25 +612,26 @@ bool IsVtableWritableCheck(void** vtbl, size_t index) noexcept {
     return mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0;
 }
 
-// Race-free atomic vtable slot patcher: checks capacity BEFORE patching and stores `orig_slot`
-// BEFORE publishing `hook_fn` into `vtbl[index]` via CAS loop.
+bool PinProbeModule() noexcept {
+    static const bool pinned = [] {
+        HMODULE module = nullptr;
+        return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                  reinterpret_cast<LPCWSTR>(&PinProbeModule), &module) != FALSE;
+    }();
+    return pinned;
+}
+
 bool PatchVtableSlotAtomic(void** vtbl,
                            size_t index,
                            void* hook_fn,
                            std::atomic<void*>& orig_slot) noexcept {
-    if (!vtbl || !hook_fn || !IsVtableWritableCheck(vtbl, index)) {
+    if (!vtbl || !hook_fn || !IsProbeRecording() || !IsVtableWritableCheck(vtbl, index) ||
+        !PinProbeModule()) {
         return false;
     }
     if (vtbl[index] == hook_fn) {
         return true;
     }
-    EnterCriticalSection(&g_state_cs);
-    const bool has_capacity = (g_patched_count < kMaxPatchedSlots);
-    LeaveCriticalSection(&g_state_cs);
-    if (!has_capacity) {
-        return false;
-    }
-
     DWORD old_protect = 0;
     if (!VirtualProtect(&vtbl[index], sizeof(void*), PAGE_READWRITE, &old_protect)) {
         return false;
@@ -657,16 +643,7 @@ bool PatchVtableSlotAtomic(void** vtbl,
         orig_slot.store(expected, std::memory_order_release);
         void* prev = InterlockedCompareExchangePointer(&vtbl[index], hook_fn, expected);
         if (prev == expected) {
-            EnterCriticalSection(&g_state_cs);
-            if (g_patched_count < kMaxPatchedSlots) {
-                g_patched_slots[g_patched_count++] =
-                    PatchedVtableRecord{vtbl, index, hook_fn, expected};
-                patched = true;
-            }
-            LeaveCriticalSection(&g_state_cs);
-            if (!patched) {
-                InterlockedCompareExchangePointer(&vtbl[index], expected, hook_fn);
-            }
+            patched = true;
             break;
         }
         expected = prev;
@@ -675,30 +652,6 @@ bool PatchVtableSlotAtomic(void** vtbl,
     DWORD dummy = 0;
     VirtualProtect(&vtbl[index], sizeof(void*), old_protect, &dummy);
     return patched || (vtbl[index] == hook_fn);
-}
-
-void RestoreAllPatchedVtables() noexcept {
-    if (!g_state_cs_initialized) {
-        return;
-    }
-    EnterCriticalSection(&g_state_cs);
-    for (size_t i = g_patched_count; i > 0; --i) {
-        const PatchedVtableRecord rec = g_patched_slots[i - 1];
-        if (!rec.vtbl || !rec.hook_fn || !rec.orig_fn) {
-            continue;
-        }
-        if (!IsVtableWritableCheck(rec.vtbl, rec.index)) {
-            continue;
-        }
-        DWORD old_protect = 0;
-        if (VirtualProtect(&rec.vtbl[rec.index], sizeof(void*), PAGE_READWRITE, &old_protect)) {
-            InterlockedCompareExchangePointer(&rec.vtbl[rec.index], rec.orig_fn, rec.hook_fn);
-            DWORD dummy = 0;
-            VirtualProtect(&rec.vtbl[rec.index], sizeof(void*), old_protect, &dummy);
-        }
-    }
-    g_patched_count = 0;
-    LeaveCriticalSection(&g_state_cs);
 }
 
 bool ContainsVoidPtr(void* const* arr, size_t count, void* val) noexcept {
@@ -969,13 +922,6 @@ bool TryInstallDx12Hooks() noexcept {
             g_orig_dispatch_rays[1]);
     }
 
-    if (g_shutdown_started.load(std::memory_order_acquire)) {
-        if (any_hook) {
-            RestoreAllPatchedVtables();
-        }
-        return false;
-    }
-
     EnterCriticalSection(&g_state_cs);
     g_hooks_installed = any_hook;
     LeaveCriticalSection(&g_state_cs);
@@ -1085,10 +1031,6 @@ extern "C" __declspec(dllexport) void __cdecl RedRtDx12ProbeShutdown() noexcept 
         joined = (WaitForSingleObject(thread_to_join, 3000) == WAIT_OBJECT_0);
         CloseHandle(thread_to_join);
     }
-    RestoreAllPatchedVtables();
-    for (int i = 0; i < 500 && g_active_hook_calls.load(std::memory_order_acquire) > 0; ++i) {
-        Sleep(1);
-    }
     FlushDx12SummaryJson();
     if (joined) {
         g_explicit_shutdown_done.store(true, std::memory_order_release);
@@ -1153,7 +1095,7 @@ BOOL APIENTRY DllMain(HMODULE hinst, DWORD reason, LPVOID lpvReserved) {
         if (lpvReserved == nullptr) {
             // Dynamic FreeLibrary: NEVER WaitForSingleObject on worker threads inside Loader Lock.
             // Clean shutdown uses RedRtDx12ProbeShutdown() prior to FreeLibrary; here we only
-            // close remaining handles and restore vtables if not already done.
+            // close remaining handles if the worker has already exited.
             if (!g_explicit_shutdown_done.load(std::memory_order_acquire)) {
                 if (g_state_cs_initialized) {
                     EnterCriticalSection(&g_state_cs);
@@ -1164,7 +1106,6 @@ BOOL APIENTRY DllMain(HMODULE hinst, DWORD reason, LPVOID lpvReserved) {
                         CloseHandle(leftover_thread);
                     }
                 }
-                RestoreAllPatchedVtables();
                 FlushDx12SummaryJson();
             }
             if (g_dirty_event) {
