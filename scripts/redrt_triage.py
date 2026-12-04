@@ -784,6 +784,11 @@ def format_text(report: dict[str, Any], lang: str = "zh") -> str:
     return "\n".join(lines)
 
 
+def _require_fixture(number: int, condition: bool, result: Any) -> None:
+    if not condition:
+        raise AssertionError(f"Fixture {number} failed: {result!r}")
+
+
 def _run_self_tests() -> int:
     with tempfile.TemporaryDirectory(prefix="redrt_triage_test_") as td:
         base = Path(td)
@@ -799,7 +804,7 @@ def _run_self_tests() -> int:
             "dispatch_rays": 0, "rayquery_psos": 0,
         }), encoding="utf-8")
         r1 = analyze_paths([c1])
-        assert r1["status"] == "red" and any(x["code"] == "DX12_SPOOFED_SW_RT_FALLBACK" for x in r1["findings"]), r1
+        _require_fixture(1, r1["status"] == "red" and any(x["code"] == "DX12_SPOOFED_SW_RT_FALLBACK" for x in r1["findings"]), r1)
 
         # Case 2: Avatar native DXR 1.1 with Dxgi=true in INI -> GREEN (no false Avatar conflict!)
         c2 = base / "avatar_native"
@@ -812,7 +817,7 @@ def _run_self_tests() -> int:
         }), encoding="utf-8")
         (c2 / "OptiScaler.ini").write_text("[Spoofing]\nDxgi=true\nStreamlineSpoofing=true\n", encoding="utf-8")
         r2 = analyze_paths([c2])
-        assert r2["status"] == "green" and any(x["code"] == "DX12_HW_RT_ACTIVE" for x in r2["findings"]), r2
+        _require_fixture(2, r2["status"] == "green" and any(x["code"] == "DX12_HW_RT_ACTIVE" for x in r2["findings"]), r2)
 
         # Case 3: MC RTX VUID-00877 -> RED
         c3 = base / "mc_vuid"
@@ -822,7 +827,7 @@ def _run_self_tests() -> int:
             encoding="utf-8",
         )
         r3 = analyze_paths([c3])
-        assert r3["status"] == "red" and any(x["code"] == "VK_VALIDATION_VUID_ERRORS" for x in r3["findings"]), r3
+        _require_fixture(3, r3["status"] == "red" and any(x["code"] == "VK_VALIDATION_VUID_ERRORS" for x in r3["findings"]), r3)
 
         # Case 4: Portal RTX subgroupSize=64 -> RED
         c4 = base / "portal_sg64"
@@ -832,7 +837,7 @@ def _run_self_tests() -> int:
             encoding="utf-8",
         )
         r4 = analyze_paths([c4])
-        assert r4["status"] == "red" and any(x["code"] == "REMIX_SPARSE_DISABLED_SG64" for x in r4["findings"]), r4
+        _require_fixture(4, r4["status"] == "red" and any(x["code"] == "REMIX_SPARSE_DISABLED_SG64" for x in r4["findings"]), r4)
 
         # Case 5: Indiana Jones healthy VK + OpenRR -> GREEN
         c5 = base / "indy_ok"
@@ -845,14 +850,14 @@ def _run_self_tests() -> int:
         }), encoding="utf-8")
         (c5 / "openrr-amd.log").write_text("[OpenRR] FP8 ACO active fmt=10 direct_output=1 sampler=1 pack=0.01ms\n", encoding="utf-8")
         r5 = analyze_paths([c5])
-        assert r5["status"] == "green" and any(x["code"] == "VK_HW_RT_ACTIVE" for x in r5["findings"]) and any(x["code"] == "OPENRR_HEALTHY" for x in r5["findings"]), r5
+        _require_fixture(5, r5["status"] == "green" and any(x["code"] == "VK_HW_RT_ACTIVE" for x in r5["findings"]) and any(x["code"] == "OPENRR_HEALTHY" for x in r5["findings"]), r5)
 
         # Case 6: OpenRR degraded -> YELLOW
         c6 = base / "openrr_slow"
         c6.mkdir()
         (c6 / "openrr-amd.log").write_text("[OpenRR] fmt=67 direct_output=0 sampler=0 pack=2.35ms\n", encoding="utf-8")
         r6 = analyze_paths([c6])
-        assert r6["status"] == "yellow" and len(r6["findings"]) >= 3, r6
+        _require_fixture(6, r6["status"] == "yellow" and len(r6["findings"]) >= 3, r6)
 
         # Case 7: Hybrid AMD+NVIDIA GPU -> phys_is_amd is None (NOT DX12_SPOOFED_SW_RT_FALLBACK)
         c7 = base / "hybrid_gpu"
@@ -867,7 +872,7 @@ def _run_self_tests() -> int:
             "hooks_installed": True, "tlas_builds": 0,
         }), encoding="utf-8")
         r7 = analyze_paths([c7])
-        assert r7["physical_gpu_amd"] is None and not any(x["code"] == "DX12_SPOOFED_SW_RT_FALLBACK" for x in r7["findings"]), r7
+        _require_fixture(7, r7["physical_gpu_amd"] is None and not any(x["code"] == "DX12_SPOOFED_SW_RT_FALLBACK" for x in r7["findings"]), r7)
 
         # Case 8: [not present] AMD card + AMD CPU + [present] NVIDIA card -> False
         c8 = base / "not_present_amd"
@@ -877,7 +882,7 @@ def _run_self_tests() -> int:
             encoding="utf-8",
         )
         r8 = analyze_paths([c8])
-        assert r8["physical_gpu_amd"] is False, r8
+        _require_fixture(8, r8["physical_gpu_amd"] is False, r8)
 
         # Case 9: Head+tail log truncation preserves both top and bottom
         c9 = base / "head_tail"
@@ -885,14 +890,14 @@ def _run_self_tests() -> int:
         big_log = c9 / "OptiScaler.log"
         big_log.write_text("HEADER_START\n" + ("midline\n" * 300) + "[error] tail crash detected\n", encoding="utf-8")
         sliced = _read_text_limited(big_log, max_bytes=128)
-        assert "HEADER_START" in sliced and "tail crash detected" in sliced, sliced
+        _require_fixture(9, "HEADER_START" in sliced and "tail crash detected" in sliced, sliced)
 
         # Case 10: OpenRR error log must NOT emit OPENRR_HEALTHY
         c10 = base / "openrr_err"
         c10.mkdir()
         (c10 / "openrr-amd.log").write_text("[OpenRR] fp8 backend initialization error\n", encoding="utf-8")
         r10 = analyze_paths([c10])
-        assert any(x["code"] == "OPENRR_LOG_ERRORS" for x in r10["findings"]) and not any(x["code"] == "OPENRR_HEALTHY" for x in r10["findings"]), r10
+        _require_fixture(10, any(x["code"] == "OPENRR_LOG_ERRORS" for x in r10["findings"]) and not any(x["code"] == "OPENRR_HEALTHY" for x in r10["findings"]), r10)
 
         # Case 11: Multi-summary ranking selects active game summary over newer idle child
         c11 = base / "multi_summary"
@@ -911,13 +916,13 @@ def _run_self_tests() -> int:
         os.utime(f_old, (now - 10, now - 10))
         os.utime(f_new, (now, now))
         r11 = analyze_paths([c11])
-        assert r11["status"] == "green" and any(x["code"] == "DX12_HW_RT_ACTIVE" for x in r11["findings"]), r11
+        _require_fixture(11, r11["status"] == "green" and any(x["code"] == "DX12_HW_RT_ACTIVE" for x in r11["findings"]), r11)
 
         # Case 12: Corrupt zip returns exit code 2 without crashing
         bad_zip = base / "corrupt.zip"
         bad_zip.write_bytes(b"NOT_A_VALID_ZIP")
         rc_bad = main(["--zip", str(bad_zip)])
-        assert rc_bad == 2, rc_bad
+        _require_fixture(12, rc_bad == 2, rc_bad)
 
         # Case 13: Validation Warning-only log does NOT misreport VK_VALIDATION_VUID_ERRORS
         c13 = base / "val_warn_only"
@@ -928,7 +933,7 @@ def _run_self_tests() -> int:
             encoding="utf-8",
         )
         r13 = analyze_paths([c13])
-        assert r13["status"] == "green" and any(x["code"] == "VK_VALIDATION_CLEAN" for x in r13["findings"]) and not any(x["code"] == "VK_VALIDATION_VUID_ERRORS" for x in r13["findings"]), r13
+        _require_fixture(13, r13["status"] == "green" and any(x["code"] == "VK_VALIDATION_CLEAN" for x in r13["findings"]) and not any(x["code"] == "VK_VALIDATION_VUID_ERRORS" for x in r13["findings"]), r13)
 
         # Case 14: Real OpenRR space-delimited pack timing triggers OPENRR_SLOW_PACK
         c14 = base / "openrr_space_pack"
@@ -938,7 +943,7 @@ def _run_self_tests() -> int:
             encoding="utf-8",
         )
         r14 = analyze_paths([c14])
-        assert r14["status"] == "yellow" and any(x["code"] == "OPENRR_SLOW_PACK" for x in r14["findings"]), r14
+        _require_fixture(14, r14["status"] == "yellow" and any(x["code"] == "OPENRR_SLOW_PACK" for x in r14["findings"]), r14)
 
         # Case 15: Healthy Vulkan RT + OptiScaler.ini Dxgi=auto (no DX12 telemetry) -> GREEN without false spoof warning
         c15 = base / "vk_opti_auto"
@@ -950,7 +955,7 @@ def _run_self_tests() -> int:
         }), encoding="utf-8")
         (c15 / "OptiScaler.ini").write_text("[Spoofing]\nDxgi=auto\nStreamlineSpoofing=true\n", encoding="utf-8")
         r15 = analyze_paths([c15])
-        assert r15["status"] == "green" and not any(x["code"] == "OPTISCALER_DXGI_SPOOF_ENABLED" for x in r15["findings"]), r15
+        _require_fixture(15, r15["status"] == "green" and not any(x["code"] == "OPTISCALER_DXGI_SPOOF_ENABLED" for x in r15["findings"]), r15)
 
         # Case 16: DX12 TLAS + TLAS SRVs with 0 DispatchRays and 0 RayQuery PSOs -> DX12_AS_NO_TRACE (not DX12_HW_RT_ACTIVE)
         c16 = base / "dx12_srv_only"
@@ -961,7 +966,7 @@ def _run_self_tests() -> int:
             "dispatch_rays": 0, "rt_state_objects": 0, "rayquery_psos": 0,
         }), encoding="utf-8")
         r16 = analyze_paths([c16])
-        assert r16["status"] == "yellow" and any(x["code"] == "DX12_AS_NO_TRACE" for x in r16["findings"]) and not any(x["code"] == "DX12_HW_RT_ACTIVE" for x in r16["findings"]), r16
+        _require_fixture(16, r16["status"] == "yellow" and any(x["code"] == "DX12_AS_NO_TRACE" for x in r16["findings"]) and not any(x["code"] == "DX12_HW_RT_ACTIVE" for x in r16["findings"]), r16)
 
         # Case 17: Zip-Slip leading-slash / UNC paths remain strictly inside dest_dir
         slip_zip = base / "slip.zip"
@@ -973,7 +978,7 @@ def _run_self_tests() -> int:
         extract_dir.mkdir()
         _safe_extract_zip(slip_zip, extract_dir)
         extracted = [p for p in extract_dir.rglob("*") if p.is_file()]
-        assert len(extracted) == 3 and all(p.resolve().is_relative_to(extract_dir.resolve()) for p in extracted), extracted
+        _require_fixture(17, len(extracted) == 3 and all(p.resolve().is_relative_to(extract_dir.resolve()) for p in extracted), extracted)
 
     print("REDRT_TRIAGE_SELFTEST_OK (17/17 fixtures passed)")
     return 0
@@ -1010,6 +1015,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         report = analyze_paths(scan_paths)
 
+    if sys.platform == "win32" and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:

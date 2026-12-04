@@ -26,13 +26,14 @@ for /f "delims=" %%L in ('reg.exe query "%REG_KEY%" /reg:64 2^>nul ^| findstr /I
 
 if not "%LOCALAPPDATA%"=="" (
     if exist "%INSTALL_DIR%" (
-        rmdir /s /q "%INSTALL_DIR%"
-        if exist "%INSTALL_DIR%" (
-            echo [WARN] Could not completely remove %INSTALL_DIR% - ensure no game holds redrt_layer.dll open.
-            set "HAD_ERROR=1"
-        ) else (
-            echo   Removed directory: %INSTALL_DIR%
+        for %%F in (redrt_layer.dll redrt_dx12_probe.asi VK_LAYER_REDRT_unlock.json LICENSE NOTICE compat.json redrt_triage.py) do (
+            if exist "%INSTALL_DIR%\%%F" del /q "%INSTALL_DIR%\%%F"
+            if exist "%INSTALL_DIR%\%%F" (
+                echo [WARN] Could not remove "%INSTALL_DIR%\%%F".
+                set "HAD_ERROR=1"
+            )
         )
+        echo   Preserved profiles, diagnostic configuration, and logs in %INSTALL_DIR%.
     ) else (
         echo   Directory not present: %INSTALL_DIR%
     )

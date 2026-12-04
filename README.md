@@ -107,6 +107,15 @@ python3 scripts/redrt_triage.py --dir /path/to/game_logs --lang zh --json
 python3 scripts/redrt_triage.py --self-test
 ```
 
+To fuzz the offline SPIR-V and DXBC/DXIL scanners with Clang, run:
+
+```bash
+clang++ -std=c++17 -g -I src -fsanitize=fuzzer,address,undefined \
+  tests/fuzz_shader_scanners.cpp src/common/{spirv_scanner,dxil_scanner,sha256}.cpp \
+  -o fuzz_shader_scanners
+./fuzz_shader_scanners -runs=10000
+```
+
 ---
 
 ## Compatibility & Anti-Cheat Notice

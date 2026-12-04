@@ -28,7 +28,7 @@ EOF
     esac
 done
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 SO_SRC="$SCRIPT_DIR/redrt_layer.so"
 if [ ! -f "$SO_SRC" ]; then
     echo "ERROR: redrt_layer.so not found next to install_user_layer.sh ($SCRIPT_DIR)" >&2
@@ -93,8 +93,25 @@ pathlib.Path(tmp).write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8"
 pathlib.Path(tmp).replace(dst)
 PY
 else
-    ESCAPED_SO=$(printf '%s\n' "$TARGET_SO" | sed 's/[&/\\]/\\&/g')
-    sed "s|\\./redrt_layer\\.so|$ESCAPED_SO|g" "$MANIFEST_SRC" > "$DEST_JSON.tmp"
+    LC_ALL=C REDRT_INSTALL_SO="$TARGET_SO" awk '
+        BEGIN {
+            path = ENVIRON["REDRT_INSTALL_SO"]
+            for (i = 1; i < 32; i++)
+                control[sprintf("%c", i)] = sprintf("\\u%04x", i)
+            for (i = 1; i <= length(path); i++) {
+                c = substr(path, i, 1)
+                if (c == "\\" || c == "\"") escaped = escaped "\\" c
+                else if (c in control) escaped = escaped control[c]
+                else escaped = escaped c
+            }
+            old = "\"./redrt_layer.so\""
+        }
+        {
+            pos = index($0, old)
+            if (pos) print substr($0, 1, pos - 1) "\"" escaped "\"" substr($0, pos + length(old))
+            else print
+        }
+    ' "$MANIFEST_SRC" > "$DEST_JSON.tmp"
     mv -f "$DEST_JSON.tmp" "$DEST_JSON"
 fi
 

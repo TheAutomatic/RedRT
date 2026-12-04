@@ -4,7 +4,9 @@
 #include "common/dxil_scanner.h"
 #include "common/logger.h"
 #include "common/profile_loader.h"
+#include "common/sha256.h"
 #include "common/spirv_scanner.h"
+#include "common/toml_parser.h"
 #include "vk_layer/layer_entry.h"
 
 #include <cstdio>
@@ -387,6 +389,31 @@ VkDevice SetupMockVulkanDevice(VkInstance inst) {
 }
 
 }  // namespace
+
+RDNA4_TEST(Sha256KnownAnswerVectors) {
+    EXPECT_EQ(ComputeSha256Hex(nullptr, 0),
+              std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    EXPECT_EQ(ComputeSha256Hex("abc", 3),
+              std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    const std::string million_a(1000000, 'a');
+    EXPECT_EQ(ComputeSha256Hex(million_a.data(), million_a.size()),
+              std::string("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"));
+}
+
+RDNA4_TEST(TomlParserEscapeIntegerAndDepthBoundaries) {
+    const auto valid = ParseTomlStrict("basic = \"a\\tb\"\nliteral = 'a\\tb'\n"
+                                       "min = -9223372036854775808\n");
+    EXPECT_TRUE(valid.ok);
+    const auto& root = valid.doc.tables.at("");
+    EXPECT_EQ(root.at("basic").str_val, std::string("a\tb"));
+    EXPECT_EQ(root.at("literal").str_val, std::string("a\\tb"));
+    EXPECT_EQ(root.at("min").int_val, INT64_MIN);
+    EXPECT_FALSE(ParseTomlStrict("val = \"\\u1234\"\n").ok);
+    EXPECT_FALSE(ParseTomlStrict("val = 9223372036854775808\n").ok);
+    EXPECT_FALSE(ParseTomlStrict("val = -9223372036854775809\n").ok);
+    EXPECT_TRUE(ParseTomlStrict("val = [[[[[[[[[0]]]]]]]]]\n").ok);
+    EXPECT_FALSE(ParseTomlStrict("val = [[[[[[[[[[0]]]]]]]]]]\n").ok);
+}
 
 RDNA4_TEST(DiagConfigPrecedenceAndEscaping) {
     ResetLayerStateForTests();
