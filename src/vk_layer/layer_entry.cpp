@@ -108,6 +108,8 @@ struct PhysDevRecord {
     bool caps_probed = false;
     PhysDevCaps caps;
     bool promised_wave32 = false;
+    size_t unpromised_creates_in_flight = 0;
+    bool unpromised_device_created = false;
 };
 
 RwLock g_dispatch_lock;
@@ -837,13 +839,33 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
     return caps;
 }
 
-bool MarkPhysPromisedWave32(VkInstance inst, VkPhysicalDevice phys) noexcept {
+bool TryPromiseWave32(VkInstance inst, VkPhysicalDevice phys, bool& first_time) noexcept {
     const PhysDevKey key = MakePhysKey(inst, phys);
     WriteGuard guard(g_phys_state_lock);
     auto& rec = g_phys_records[key];
-    const bool first_time = !rec.promised_wave32;
+    if (rec.unpromised_device_created || rec.unpromised_creates_in_flight != 0) {
+        return false;
+    }
+    first_time = !rec.promised_wave32;
     rec.promised_wave32 = true;
-    return first_time;
+    return true;
+}
+
+bool BeginPhysicalDeviceCreate(VkInstance inst, VkPhysicalDevice phys) noexcept {
+    WriteGuard guard(g_phys_state_lock);
+    auto& rec = g_phys_records[MakePhysKey(inst, phys)];
+    if (rec.promised_wave32) {
+        return true;
+    }
+    ++rec.unpromised_creates_in_flight;
+    return false;
+}
+
+void FinishUnpromisedDeviceCreate(VkInstance inst, VkPhysicalDevice phys, bool created) noexcept {
+    WriteGuard guard(g_phys_state_lock);
+    auto& rec = g_phys_records.at(MakePhysKey(inst, phys));
+    --rec.unpromised_creates_in_flight;
+    rec.unpromised_device_created |= created;
 }
 
 bool IsPhysPromisedWave32(VkInstance inst, VkPhysicalDevice phys) noexcept {
@@ -946,7 +968,8 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     }
 
     const PhysDevCaps caps = ProbeAndCachePhysicalDeviceCaps(table, physicalDevice);
-    if (!caps.wave32_eligible) {
+    bool first_time = false;
+    if (!caps.wave32_eligible || !TryPromiseWave32(table.instance, physicalDevice, first_time)) {
         return;
     }
 
@@ -958,7 +981,7 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     }
 
     GetHitCounters().subgroup_size_spoof_hits.fetch_add(1, std::memory_order_relaxed);
-    if (MarkPhysPromisedWave32(table.instance, physicalDevice)) {
+    if (first_time) {
         LogMessage("INFO",
                    "phys_promised_wave32=true (instance=%p, phys=%p, profile=%s, real_sg=%u -> %u, "
                    "eff_api=%u.%u.%u, min=%u, max=%u, max_wg_sg=%u, has_ext=%d)",
@@ -1199,10 +1222,11 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
+    const bool had_phys_promise =
+        have_inst && BeginPhysicalDeviceCreate(owning_instance, physicalDevice);
     const auto profile = GetActiveWave32Profile();
     bool phys_promised =
-        have_inst && profile.has_value() && profile->enabled &&
-        IsPhysPromisedWave32(owning_instance, physicalDevice);
+        had_phys_promise && profile.has_value() && profile->enabled;
 
     const VkDeviceCreateInfo* submitted_ci = pCreateInfo;
     DeviceCreateRewritePlan plan;
@@ -1252,7 +1276,11 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
     }
 
     const VkResult res = next_create_device(physicalDevice, submitted_ci, pAllocator, pDevice);
-    if (res != VK_SUCCESS || !pDevice || *pDevice == VK_NULL_HANDLE) {
+    const bool created = res == VK_SUCCESS && pDevice && *pDevice != VK_NULL_HANDLE;
+    if (have_inst && !had_phys_promise) {
+        FinishUnpromisedDeviceCreate(owning_instance, physicalDevice, created);
+    }
+    if (!created) {
         // Gate #2a §1.2 & §5.2: NEVER record device state on downstream failure (allows OpenRR
         // rr_pe_vkdevice.cpp first enhanced attempt failure + raw-info retry cleanly).
         LogMessage("WARN", "vkCreateDevice downstream returned VkResult=%d (phys=%p, promised=%d)",

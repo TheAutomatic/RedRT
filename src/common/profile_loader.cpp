@@ -496,6 +496,11 @@ ProfileLoadResult ParseProfileTomlString(const std::string& content,
     // Vulkan-compatible backend, driver range, anti-cheat guard, AND explicitly
     // declares its contract prerequisites.
     if (res.profile.report_subgroup_size_32) {
+        if (res.profile.required_subgroup_size != 32) {
+            res.error = source_label +
+                        ": report_subgroup_size_32=true requires required_subgroup_size=32";
+            return res;
+        }
         if (res.profile.backend == "native_d3d12") {
             res.error = source_label +
                         ": report_subgroup_size_32=true is forbidden for native_d3d12 backend";

@@ -677,6 +677,7 @@ contract_prerequisites = ["verified_single_build", "verified_driver_range"]
     const ProfileLoadResult ok = ParseProfileTomlString(valid_spoof);
     EXPECT_TRUE(ok.ok);
     EXPECT_TRUE(ok.profile.report_subgroup_size_32);
+    EXPECT_FALSE(ParseProfileTomlString(valid_spoof + "required_subgroup_size = 64\n").ok);
 }
 
 // -----------------------------------------------------------------------------

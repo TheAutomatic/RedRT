@@ -109,6 +109,7 @@ python3 scripts/redrt_triage.py --self-test
 
 > [!WARNING]
 > - **纯 DX11 / DX12 与其他 Vulkan 游戏零影响**：`redrt_layer.dll` 是标准 Vulkan 隐式层，纯 DirectX 11 / DirectX 12 游戏完全不会将其加载进内存；未命中适配规则的原生 Vulkan 游戏也仅作纯透传，不改动任何着色器与管线。（`redrt_dx12_probe.asi` 仅在你手动为某款 DX12 游戏开启诊断时按需加载。）
+> - **Wave32 上报仅适用于兼容应用**：匹配的配置可在创建首个逻辑设备前上报 `subgroupSize=32`，解锁 Remix 稀疏渲染。仅指定计算管线强制 Wave32；其他计算、图形、光追、着色器对象和使用内联 SPIR-V 的管线保留原有行为。若应用假定所有着色器都遵循上报值，请勿启用 `report_subgroup_size_32`。
 > - **带反作弊网游风险自控**：RedRT **不内置**后台进程扫描或自动硬拦截，以免因系统后台服务误伤正常单机游戏。但部分强内核反作弊网游可能会拦截或拒绝未签名的全局 Vulkan 隐式层 DLL；若遇到个别网游无法启动或报错，在启动器中卸载/停用 RedRT，或为该游戏设置环境变量 `REDRT_DISABLE=1` 即可由 Vulkan Loader 直接旁路。
 
 ---

@@ -109,6 +109,7 @@ python3 scripts/redrt_triage.py --self-test
 
 > [!WARNING]
 > - **Pure DX11 / DX12 & non-matching Vulkan titles**: `redrt_layer.dll` is a Vulkan implicit layer and is **never loaded** by DirectX 11 or DirectX 12 games. Native Vulkan titles without a matching profile pass straight through with zero pipeline or shader changes. (`redrt_dx12_probe.asi` is strictly opt-in telemetry placed only in user-selected DX12 game directories.)
+> - **Wave32 reporting is scoped to compatible applications**: A matching profile can report `subgroupSize=32` before the first logical device is created to unlock the Remix sparse path. Only selected compute pipelines are forced to Wave32; unrelated compute, graphics, ray tracing, shader objects, and pipelines with inline SPIR-V keep their original subgroup behavior. Don't enable `report_subgroup_size_32` for applications that assume all shaders will use the reported size.
 > - **Anti-cheat protected online games**: RedRT does **not** perform hidden background process scanning or automatic blocking. Strict kernel/user-mode anti-cheat systems may reject any unsigned global Vulkan implicit layer DLL on launch. If a protected online title refuses to launch, disable/uninstall RedRT in the launcher or set `REDRT_DISABLE=1` for that game so the Vulkan Loader bypasses RedRT completely.
 
 ---

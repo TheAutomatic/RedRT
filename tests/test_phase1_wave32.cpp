@@ -744,6 +744,28 @@ RDNA4_TEST(Phase1_RealOpenRRSpvCorpusZeroHitsZeroBrokenPromise) {
 // 6. All 4 Broken-Promise Scenarios + Marker File + Spec-Legal VkResult + Host Survival
 // -----------------------------------------------------------------------------
 
+RDNA4_TEST(Phase1_FirstPropertiesQueryAfterDeviceCreationDoesNotSpoof) {
+    ResetLayerStateForTests();
+    g_p1.Init();
+    SetTestProfileOverrideForTests(MakeTestWave32Profile());
+
+    VkInstance inst = CreateMockInstance(VK_API_VERSION_1_3);
+    VkDevice dev = VK_NULL_HANDLE;
+    EXPECT_EQ(CreateMockDevice(inst, g_p1.Phys(0), nullptr, 0, nullptr, &dev), VK_SUCCESS);
+    EXPECT_FALSE(QueryDevicePromisedWave32ForTests(dev));
+
+    auto get_props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+        vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties2"));
+    VkPhysicalDeviceSubgroupProperties sg{};
+    sg.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    VkPhysicalDeviceProperties2 p2{};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &sg;
+    get_props2(g_p1.Phys(0), &p2);
+    EXPECT_EQ(sg.subgroupSize, 64u);
+    EXPECT_FALSE(QueryPhysPromisedWave32ForTests(inst, g_p1.Phys(0)));
+}
+
 RDNA4_TEST(Phase1_BrokenPromiseScenario1_CreateDeviceConflictReturnsInitFailed) {
     ResetLayerStateForTests();
     g_p1.Init();
