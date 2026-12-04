@@ -937,15 +937,12 @@ bool TryInstallDx12Hooks() noexcept {
     return any_hook;
 }
 
-DWORD WINAPI ProbeThreadMain(LPVOID param) {
-    HMODULE self_mod = reinterpret_cast<HMODULE>(param);
-
+void RunProbeWorker() {
     const std::string proc_name = GetCurrentExecutableUtf8();
     const rdna4::DiagConfig cfg = rdna4::LoadDiagConfig();
     if (cfg.mode == rdna4::DiagMode::kOff || !rdna4::DoesDiagTargetMatch(cfg, proc_name) ||
         cfg.output_dir.empty() || !IsProbeRecording()) {
-        FreeLibraryAndExitThread(self_mod, 0);
-        return 0;
+        return;
     }
     const std::string token = rdna4::SanitizeDiagFileToken(proc_name);
     const std::string file_name =
@@ -1002,8 +999,11 @@ DWORD WINAPI ProbeThreadMain(LPVOID param) {
             break;
         }
     }
+}
 
-    if (self_mod) {
+DWORD WINAPI ProbeThreadMain(LPVOID param) {
+    RunProbeWorker();
+    if (HMODULE self_mod = reinterpret_cast<HMODULE>(param)) {
         FreeLibraryAndExitThread(self_mod, 0);
     }
     return 0;
