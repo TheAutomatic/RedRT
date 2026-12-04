@@ -673,12 +673,8 @@ bool ContainsVoidPtr(void* const* arr, size_t count, void* val) noexcept {
     return false;
 }
 
-bool TryInstallDx12Hooks() noexcept {
+bool TryInstallDx12Hooks(HMODULE d3d12_mod) noexcept {
     if (g_shutdown_started.load(std::memory_order_acquire)) {
-        return false;
-    }
-    HMODULE d3d12_mod = GetModuleHandleW(L"d3d12.dll");
-    if (!d3d12_mod) {
         return false;
     }
 
@@ -963,12 +959,19 @@ void RunProbeWorker() {
         PublishTerminationPrefixSlot(0);
     }
 
+    constexpr int kMaxHookAttempts = 10;
+    int hook_attempts = 0;
     DWORD module_poll_ms = 20;
 
     while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
-        if (TryInstallDx12Hooks()) {
-            PublishTerminationPrefixSlot(1);
-            break;
+        if (HMODULE d3d12_mod = GetModuleHandleW(L"d3d12.dll")) {
+            if (TryInstallDx12Hooks(d3d12_mod)) {
+                PublishTerminationPrefixSlot(1);
+                break;
+            }
+            if (++hook_attempts >= kMaxHookAttempts) {
+                break;
+            }
         }
         if (WaitForSingleObject(g_stop_event, module_poll_ms) != WAIT_TIMEOUT) {
             break;
