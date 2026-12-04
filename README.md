@@ -21,7 +21,7 @@
 |---|---|---|
 | **RTX Remix Wave32 Unlock** *(with OpenRR)* | RTX Remix Sparse Rendering activates when Ray Reconstruction (**OpenRR**) is enabled. RedRT uses [`rtx-remix-universal.toml`](profiles/rtx-remix-universal.toml) to unlock Compute Wave32 via `VK_EXT_subgroup_size_control` (matching `VkApplicationInfo.pEngineName`, `d3d9.dll` PE metadata, `remixbridge.dll` / `NvRemixBridge.exe`, and SPIR-V `LocalSize 32×32×1` + `OpGroupNonUniformBallot`) with **zero per-game shader SHA-256 lists** | Verified on Steam *Portal with RTX*: `38.81 FPS` (OpenRR only) → **`48.35 FPS`** (+RedRT) → **`53.36 FPS`** (+Vulkan zero-copy, **`2.54×`** vs. native `20.98 FPS`), zero visual artifacts |
 | **RTX Remix Mipgen VUID Fix** *(standalone)* | Works **without OpenRR**. Injects missing `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT` (strictly gated via `vkGetPhysicalDeviceFormatProperties`) for Remix API dynamic memory textures and runtime GPU mipgen targets, fixing `VUID-VkFramebufferCreateInfo-pAttachments-00877` / `00895` failures | Verified in *Minecraft RTX*: **6,000+ mipgen targets repaired** with **0 Vulkan validation errors**, fixing broken distant/emissive rendering |
-| **3-Tier RT Diagnostics** *(standalone)* | Works **without OpenRR**. Distinguishes hardware DXR / Vulkan RT execution from software-BVH fallbacks (such as NVIDIA `0x10DE` DXGI spoofing triggering software traversal) and records RT / Wave32 / `VUID` telemetry without external frame-capture suites | **`0%` overhead** in `off` (default passthrough); **`<0.1%` FPS impact** in `lite` telemetry mode; optional `full` validation troubleshooting |
+| **3-Tier RT Diagnostics** *(standalone)* | Works **without OpenRR**. Distinguishes hardware DXR / Vulkan RT execution from software-BVH fallbacks (such as NVIDIA `0x10DE` DXGI spoofing triggering software traversal) and records RT / Wave32 / `VUID` telemetry without external frame-capture suites | Diagnostics disabled by default; opt in to `lite` telemetry or `full` validation |
 | **Multi-Game RDNA4 Audit** | Hardware RGP, RRA BVH8, PresentMon, and live capability telemetry across 11 modern ray-traced titles | Documented findings in the [11-game RDNA4 audit report](docs/benchmarks/11_games_rdna4_rt_audit.md) |
 
 ---
@@ -88,8 +88,8 @@ Configure diagnostics in `%LOCALAPPDATA%\RedRT\diag.toml` (Linux: `~/.config/red
 
 | Mode | Performance Cost | Behavior |
 |---|---|---|
-| **`off`** *(default)* | **`0%` (pure passthrough)** | Vulkan RT calls bypass RedRT directly at `vkGetDeviceProcAddr`; `redrt_dx12_probe.asi` exits immediately without hooking D3D12 or DXGI |
-| **`lite`** | **`<0.1%` (lock-free atomics)** | Records hardware TLAS/BLAS builds, `DispatchRays` / `TraceRays`, `CreateStateObject`, DXIL/SPIR-V Inline RayQuery pipelines, unlocked Wave32 compute dispatches, and DXGI/Vulkan adapter identity into `vk_rt_summary_<exe>_<pid>.json` / `dx12_rt_summary_<exe>_<pid>.json` |
+| **`off`** *(default)* | **No RT telemetry** | Vulkan RT commands bypass RedRT; core Vulkan dispatch still passes through layer intercepts, and matched profiles can still apply fixes. The DX12 probe does not install hooks. |
+| **`lite`** | **Counters and periodic summaries** | Records hardware TLAS/BLAS builds, `DispatchRays` / `TraceRays`, `CreateStateObject`, DXIL/SPIR-V Inline RayQuery pipelines, unlocked Wave32 compute dispatches, and DXGI/Vulkan adapter identity into `vk_rt_summary_<exe>_<pid>.json` / `dx12_rt_summary_<exe>_<pid>.json`. Vulkan uses dispatch locks, hashes and retains tracked shaders, and can write summaries synchronously on the calling thread. |
 | **`full`** | **Heavy (troubleshooting only)** | Enables `VK_LAYER_KHRONOS_validation` and RedRT audit JSONL (`REDRT_AUDIT_FILE`) alongside Lite counters to pinpoint `VUID` mismatches ("works on NVIDIA, black/corrupted on AMD") |
 
 ### Offline Cross-Log Analysis

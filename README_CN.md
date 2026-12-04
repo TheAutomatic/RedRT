@@ -21,7 +21,7 @@
 |---|---|---|
 | **RTX Remix Wave32 稀疏光追解锁** *（需配 OpenRR）* | RTX Remix 的稀疏光追仅在开启光线重建（**OpenRR**）时启用；RedRT 通过 [`rtx-remix-universal.toml`](profiles/rtx-remix-universal.toml) 结合多重身份识别（`VkApplicationInfo.pEngineName`、`d3d9.dll` PE 元数据、`remixbridge.dll` / `NvRemixBridge.exe`）与 SPIR-V 结构指纹（`LocalSize 32×32×1` + `OpGroupNonUniformBallot`）解锁 Compute Wave32，**无需维护着色器 SHA-256 列表** | Steam *Portal with RTX* 实测：`38.81 FPS`（单开 OpenRR）→ **`48.35 FPS`**（叠加 RedRT）→ **`53.36 FPS`**（再配 Vulkan 零拷贝，较原生 `20.98 FPS` 达 **`2.54×`**），画面零异常 |
 | **RTX Remix Mipgen 黑贴图修复** *（可独立生效）* | **无需 OpenRR 即可独立生效**。为 Remix API 内存纹理及运行时 GPU 下采样目标按格式能力表安全补齐 `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`（严格经 `vkGetPhysicalDeviceFormatProperties` 校验后透传/回退），根治 `VUID-00877` / `00895` 校验丢弃 | *Minecraft RTX* 实测：**修复 6,000+ mipgen 渲染目标，Vulkan 校验 0 报错**，解决远景贴图与自发光发黑缺失 |
-| **三档位零开销光追体检** *（可独立生效）* | **无需 OpenRR 即可独立运行**，无需额外安装大型抓帧工具即可自动判断硬件 DXR / Vulkan 光追是否真正开启、是否被 N 卡伪装（`0x10DE`）误导回软件 BVH，并采集 Wave32 与 `VUID` 报错线索 | **`off`（默认）0% 性能开销**；**`lite` <0.1% 开销**（纯原子计数）；`full` 专供排错 |
+| **三档位光追体检** *（可独立生效）* | **无需 OpenRR 即可独立运行**，无需额外安装大型抓帧工具即可自动判断硬件 DXR / Vulkan 光追是否真正开启、是否被 N 卡伪装（`0x10DE`）误导回软件 BVH，并采集 Wave32 与 `VUID` 报错线索 | 默认关闭诊断；可选择 `lite` 遥测或 `full` 验证 |
 | **11 款现代光追大作联合审计** | 基于 RGP、RRA BVH8、PresentMon 与实机探针完成的跨引擎光追瓶颈画像 | 详见 [11 款 RDNA4 光追游戏实测审计报告](docs/benchmarks/11_games_rdna4_rt_audit.md) |
 
 ---
@@ -88,8 +88,8 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
 
 | 档位 | 对游戏帧率影响 | 行为机制 |
 |---|---|---|
-| **`off`** *(默认)* | **`0%`（零开销纯透传）** | Vulkan 光追相关 `vkGetDeviceProcAddr` 入口完全绕过本层；DX12 探针不挂接任何 D3D12/DXGI Hook 直接退出 |
-| **`lite`** | **`<0.1%`（无锁原子计数）** | 不抓帧，仅轻量记录硬件 TLAS/BLAS 构建、`DispatchRays` / `TraceRays`、`CreateStateObject`、DXIL/SPIR-V Inline RayQuery 管线、Wave32 解锁数量及显卡 VendorId，输出 `vk_rt_summary_<exe>_<pid>.json` 与 `dx12_rt_summary_<exe>_<pid>.json` |
+| **`off`** *(默认)* | **不采集光追遥测** | Vulkan 光追命令绕过本层，但核心 Vulkan 调用仍经过本层，匹配的配置仍可应用修复。DX12 探针不安装 Hook。 |
+| **`lite`** | **计数与定期汇总** | 不抓帧，记录硬件 TLAS/BLAS 构建、`DispatchRays` / `TraceRays`、`CreateStateObject`、DXIL/SPIR-V Inline RayQuery 管线、Wave32 解锁数量及显卡 VendorId，输出 `vk_rt_summary_<exe>_<pid>.json` 与 `dx12_rt_summary_<exe>_<pid>.json`。Vulkan 仍使用分发锁、计算并保存着色器哈希与代码，并可能在调用线程同步写入汇总。 |
 | **`full`** | **明显掉帧（仅排查异常时使用）** | 在轻量采集基础上联动 `VK_LAYER_KHRONOS_validation` 与审计 JSONL（`REDRT_AUDIT_FILE`），专用于定位“N 卡正常、A 卡黑屏/缺模型”的 Vulkan `VUID` 报错 |
 
 ### 离线联合诊断命令行
