@@ -38,3 +38,6 @@ Makefile
 *.dmp
 /scratch/
 /work/
+
+# Local Internal Research, Playbooks & Historical Archive (not published)
+/docs/internal/

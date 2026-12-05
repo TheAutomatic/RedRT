@@ -1,6 +1,6 @@
 # 新增 6 款 RT/PT 大作 RGP 扩展摸底报告（2026-11-30 ~ 2026-12-04）
 
-> **文档定位**：继 [portal_rtx_validation.md](./portal_rtx_validation.md)（*Portal with RTX* 实机闭环报告）之后，补全截至 **`2026-12-04`** 新增采集与离线深度剖析的 **6 款光追/路径光追大作（14 份新 `.rgp` + 实机配置/OpenRR/OptiScaler 日志）**，汇总形成 **11 款游戏全量摸底总账**，彻底界定 `RedRT`、`OpenRR` 与启动器伪装策略的工程边界。
+> **文档定位**：继 [portal_rtx_validation.md](./portal_rtx_validation.md)（*Portal with RTX* 实机闭环报告）之后，补全截至 **`2026-12-04`** 新增采集与离线深度剖析的 **6 款光追/路径光追大作（17 份新 `.rgp` + 实机配置/OpenRR/OptiScaler 日志）**，汇总形成 **11 款游戏全量摸底总账**，彻底界定 `RedRT`、`OpenRR` 与启动器伪装策略的工程边界。
 
 ---
 
@@ -16,7 +16,7 @@
 | ***生化危机：安魂曲（RE9）*** | RE Engine / **DX12 PT** | **20 个纯 Inline RayQuery CS**（`DXR_StateObj=0`） | **20/20 全 Wave32** + DynVGPR + `scr=0` | `omm=0` / 无 SER | RE 核最高达 `104 KB` / `125 VGPR` / `10× BVH8`；OpenRR `fmt=67` | ❌ 无 W64 退化 |
 | ***PRAGMATA（识质存在）*** | RE Engine / **DX12 RT** | **15 个纯 Inline RayQuery CS**（`DXR_StateObj=0`） | **15/15 全 Wave32** + `scr=0` | `omm=0` / 无 SER | 同 RE Engine 特征：`Color/Output` 均 `fmt=67` | ❌ 无 W64 退化 |
 | ***007：初光*** | Glacier / **DX12 RT** | **1,063 个 `RT_STAGE`（`DXR_StateObj=1`）** + 1 遍历核 | **1,063/1,063 全 Wave32** + DynVGPR + `scr=0` | `omm=0` / 无 SER | 单核最大 `182 KB / 128 VGPR`；OpenRR `fmt=10` `direct_output=1` | ❌ 无 W64 退化 |
-| ***阿凡达：潘多拉边境*** | Snowdrop / **DX12 RT** | **23 个 Inline RayQuery CS**（A/B 实锤） | **23/23 全 Wave32**（裸跑 / AMD 伪装） | `omm=0` / 无 SER | **OptiScaler 默认 N 卡 DXGI 伪装会诱发退回 `7.6 ms` 软 BVH** | ⚠️ 不改 Shader；启动器应改用 `StreamlineSpoofing` |
+| ***阿凡达：潘多拉边境*** | Snowdrop / **DX12 RT** | **23 个 Inline RayQuery CS**（A/B 实锤） | **23/23 全 Wave32**（裸跑 / AMD 伪装 / `Dxgi=false`+OpenRR） | `omm=0` / 无 SER | **OptiScaler 默认 N 卡 DXGI 伪装会诱发退回 `7.6 ms` 软 BVH** | ✅ 无需改 Shader；`StreamlineSpoofing=true + Dxgi=false` + OpenRR 已 3 帧实测闭环 |
 | ***DOOM：黑暗时代*** | idTech 8 / **Vulkan RT** | `75` `RT_STAGE` + `105` `Inline RayQuery CS` | **180/180 全 Wave32**（`W64=0`） | `omm=0` / 无 SER | 原生 Vulkan 已满配 Wave32（`BVH8_CO=126`, `RT_CO=180`） | ❌ **安全透传，无提帧空间** |
 | ***夺宝奇兵：古老之圈*** | idTech 7 / **Vulkan PT** | `132` `TraceRays` + `4` Inline CS + `297` PS(W64) | **主 PT 132/132 + CS 4/4 全 Wave32** | `omm=0` / 无 SER | ~3,000 次/帧 BVH 重建（`14–21%`）、`13.3 GB` 爆显存；旧版 `OpenRR 0.1.7` 慢倍增 | ❌ **已默认拉满，安全透传** |
 
@@ -43,20 +43,23 @@
   - 与 RE Engine 相反，采用典型 **DXR `DispatchRays` StateObject 架构**（`DXR_StateObj = 1`，`Inline RayQuery CS = 0`）：共 **1,063 个 `RT_STAGE` 着色器 + 1 个 `bvh8` 统一遍历核**（最大单核 `182,668 B`、`128 VGPRs`），**1,063 / 1,063 全部原生 `Wave32 + Dynamic VGPR + scratch = 0`**（另 1 个未归属 `unk`）。
 - **OpenRR 实测（`v0.1.7.1plus3`）**：`Color/Output` 为 `fmt=10`（FP16），`direct_guides=1 direct_output=1`（`pack = 0.000 ms`），`1920×1080 -> 3840×2160` 因 RGP 下 `sampler=0` 耗时 `8.41 ms`；实景两份 `.rgp` 同样因 RDP `renderop / dispatch` 模式仅录到 `0.32–1.53 ms`（`2–7` 事件），但全量 ELF 已摸清，无需重抓。
 
-### 2.4 *阿凡达：潘多拉边境（Avatar: Frontiers of Pandora）* —— 三向 A/B/C 根因实锤
-此前最初抓包中硬件 `Ray-box = 0`，曾被质疑“PC 版可能全靠 Snowdrop 软件 BVH”。通过三组同画质（`rtspec=5, rtdiffuse=4, bvhQuality=1, ss reflection4=0`）整帧对照，**一锤定音**：
+### 2.4 *阿凡达：潘多拉边境（Avatar: Frontiers of Pandora）* —— 四向 A/B/C/D 根因与修复实锤（6 帧对照）
+此前最初抓包中硬件 `Ray-box = 0`，曾被质疑“PC 版可能全靠 Snowdrop 软件 BVH”。通过四组同画质（`rtspec=5, rtdiffuse=4, bvhQuality=1, ss reflection4=0`）整帧对照（含修正配置后的 3 场景实测复现），**一锤定音**：
 
 | 对照样本 | 注入与伪装配置 | 帧时 (`spm_frame_ms`) | 事件 / 屏障 | `BVH8_CO` | `Ray-box` 硬件求交 | `Ray-triangle` | 主光追特征与结论 |
 |---|---|---|---|---:|---:|---:|---|
 | **`9070XT未装插件版`** (`025902`) | **纯原版裸跑**（无 OptiScaler / 无 OpenRR） | `17.06 ms` | 6,445 / 764 | **23**（23/23 W32） | **`50,127,376`** | **`6,252,996`** | ✅ **原生硬件 DXR 1.1**：#1 RT Pass 仅 `1.083 ms`，`CmdDispatchBuildBVH=18`，`RT` 占波次周期 `13.8%` |
 | **`7900XT伪装7900XTX版`** (`031428`) | OptiScaler `SpoofedVendorId=0x1002 / 0x744C` (7900 XTX)，无 OpenRR | `13.99 ms` | 7,389 / 737 | **23**（23/23 W32） | **`34,684,448`** | **`4,389,990`** | ✅ **硬件 DXR 1.1 完整保留**：#1 RT Pass 仅 `0.505 ms`，`CmdDispatchBuildBVH=18`，证伪“OptiScaler Hook 必坏光追” |
 | **`有插件初始版`** (`012449`) | OptiScaler 默认 **N 卡伪装** (`Found NVIDIA GPUs: 1`) + OpenRR + DLSS RR | `24.65 ms` | 6,792 / 689 | **`0`** | **`0`** | **`0`** | ❌ **退化为纯软件 Compute BVH**：#1=`4.987 ms`（软件光追共 `~7.6 ms` / 31%）；OpenRR 因 `sampler=0` 致 `post_f=3.004 ms`（共 `8.56 ms`） |
+| **`Dxgi=false+OpenRR 溪流`** (`220732`) | `StreamlineSpoofing=true + Dxgi=false` + `OpenRR v0.1.7.1plus6` (单卡 9070 XT) | `32.12 ms` (OSD `28.28 ms`) | 9,529 / 830 | **23**（23/23 W32） | **`238,433,744`** | **`35,097,278`** | ✅ **硬件 DXR 1.1 + OpenRR 双满血**：硬件 RT 占 `23.6%`（`~7.58 ms`）；OpenRR `21` dispatches（`ACO FP8+FP16`、`direct_guides=1 direct_output=1`，日志稳态 `10.95–11.01 ms`，RGP 采样 `12.80 ms`） |
+| **`Dxgi=false+OpenRR 营地`** (`221246`) | 同上（4K Quality `1440p->4K`） | `30.63 ms` (OSD `27.55 ms`) | 12,452 / 845 | **23**（23/23 W32） | **`129,393,326`** | **`23,896,154`** | ✅ **双满血复现**：硬件 RT 占 `11.6%`（`~3.53 ms`）；OpenRR `21` dispatches（RGP `12.28 ms`，气泡 `0.004 ms`） |
+| **`Dxgi=false+OpenRR 岩壁`** (`221452`) | 同上（4K Quality `1440p->4K`） | `29.53 ms` (OSD `23.50 ms`) | 13,562 / 1,049 | **23**（23/23 W32） | **`90,252,262`** | **`12,702,558`** | ✅ **双满血复现**：硬件 RT 占 `7.6%`（`~2.20 ms`）；OpenRR `21` dispatches（RGP `12.27 ms`，气泡 `0.003 ms`） |
 
 - **工程定论**：
   1. RX 9070 XT 原版对《阿凡达》**完全支持硬件 DXR 1.1 Inline RayQuery（23/23 Wave32）**，“没有 DXR”纯属误判。
   2. 软件光追回退由 **全局无脑开启 `Spoofing.Dxgi = true`（对游戏渲染器本体伪装 NVIDIA）+ DLSS RR / OpenRR 触发路径切换**引起。
   3. **启动器通用伪装策略修正**：对包含 `sl.interposer.dll` 的现代 Streamline 游戏，**不要全局开启 N 卡 `Dxgi = true`**；应默认使用 **`StreamlineSpoofing = true` + `Dxgi = false`**（只向 Streamline 暴露 N 卡以解锁 DLSS 光线重建，让游戏引擎继续看到真 AMD 显卡走原生 DXR），仅在非 Streamline 或强校验 DXGI 的老游戏上才按需启用 `Dxgi = true` / `DxgiBlacklist`。
-  4. **待补 1 分钟单变量核验**：保留 `openrr-amd.asi`，仅将 `OptiScaler.ini` 设为 `StreamlineSpoofing = true` + `Dxgi = false` 在《阿凡达》抓 1 帧，即可最终确认 `OpenRR` 与硬件 BVH8 能否直接共存。
+  4. **单变量闭环实测通过（2026-12-04）**：保留 `openrr-amd.asi` (`v0.1.7.1plus6`)，仅设 `StreamlineSpoofing = true` + `Dxgi = false`，`hkD3D12CreateDevice` 正确识别 `AMD Radeon RX 9070 XT`，3 个场景全部恢复 **23/23 Wave32 + DynVGPR + scratch=0** 硬件 BVH8（`90M–238M Ray-box`），同时 OpenRR D3D12 Direct（`ACO strict` + `FP8` + `direct_guides=1 direct_output=1`，`ingest=0.001 ms / pack=0.000 ms`，吃进 8 路含 SSS 引导图）连续 33,000+ 帧稳跑 `10.95–11.01 ms`。
 
 ### 2.5 *DOOM：黑暗时代（DOOM: The Dark Ages）*（idTech 8 原生 Vulkan RT）
 - 检查 `DOOM-黑暗时代_实景_034040.rgp`（`controller = frame`, `sqtt = 75 MB`, `active = 32.08 ms`, `events = 644`, `CO = 1,304`, `RT_CO = 180`, `BVH8_CO = 126`, `OMM = 0`）：
