@@ -262,10 +262,19 @@ bool IsApiVersionAtLeast13(uint32_t api_version) noexcept {
 
 void ReadVulkanDriverVersion(const VkPhysicalDeviceDriverProperties& props, PhysDevCaps& caps) noexcept {
     caps.driver_id = props.driverID;
-    std::string_view info(props.driverInfo);
-    if (props.driverID == VK_DRIVER_ID_MESA_RADV && info.substr(0, 5) == "Mesa ") {
-        info.remove_prefix(5);
-        info = info.substr(0, info.find(' '));
+    caps.driver_version = {};
+    caps.driver_version_known = false;
+    const void* nul = std::memchr(props.driverInfo, '\0', sizeof(props.driverInfo));
+    const size_t raw_len =
+        nul ? static_cast<size_t>(static_cast<const char*>(nul) - props.driverInfo)
+            : sizeof(props.driverInfo);
+    std::string_view info(props.driverInfo, raw_len);
+    if (props.driverID == VK_DRIVER_ID_MESA_RADV) {
+        constexpr std::string_view prefix = "Mesa ";
+        if (info.substr(0, prefix.size()) != prefix) {
+            return;
+        }
+        info.remove_prefix(prefix.size());
     } else if (props.driverID == VK_DRIVER_ID_AMD_PROPRIETARY) {
         constexpr std::string_view prefix = "AMD Adrenalin ";
         if (info.substr(0, prefix.size()) == prefix) {
@@ -273,6 +282,11 @@ void ReadVulkanDriverVersion(const VkPhysicalDeviceDriverProperties& props, Phys
         }
     } else {
         return;
+    }
+    // Strip trailing annotations such as " (LLPC)", "-devel (git-...)", "-arch1.1", "+...", "~...".
+    const size_t suffix_pos = info.find_first_of(" (-+~");
+    if (suffix_pos != std::string_view::npos) {
+        info = info.substr(0, suffix_pos);
     }
     caps.driver_version_known = ParseDriverVersion(info, caps.driver_version);
 }

@@ -759,10 +759,20 @@ RDNA4_TEST(Phase1_Wave32ReportingRequiresCompatibleDriver) {
     };
     for (const auto& test : {Case{VK_DRIVER_ID_AMD_PROPRIETARY, "27.99.100", 64},
                              Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.9.99", 64},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.9.99 (LLPC)", 64},
                              Case{VK_DRIVER_ID_AMD_PROPRIETARY, "unknown", 64},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.10.0abc", 64},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.10.0.1.2 (LLPC)", 64},
                              Case{VK_DRIVER_ID_MESA_RADV, "Mesa 26.10.0", 64},
+                             Case{VK_DRIVER_ID_MESA_RADV, "26.10.0", 64, "mesa_radv"},
                              Case{VK_DRIVER_ID_MESA_RADV, "Mesa 26.10.0", 32, "mesa_radv"},
+                             Case{VK_DRIVER_ID_MESA_RADV, "Mesa 26.10.0-devel (git-1234567)", 32, "mesa_radv"},
+                             Case{VK_DRIVER_ID_MESA_RADV, "Mesa 26.10.1-arch1.1", 32, "mesa_radv"},
+                             Case{VK_DRIVER_ID_MESA_RADV, "Mesa 26.10.0-1ubuntu1~24.04.1", 32, "mesa_radv"},
                              Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.10.0", 32},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.11.2 (LLPC)", 32},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "26.20.25.01 (LLPC)", 32},
+                             Case{VK_DRIVER_ID_AMD_PROPRIETARY, "AMD Adrenalin 26.11.2 (LLPC)", 32},
                              Case{VK_DRIVER_ID_AMD_PROPRIETARY, "27.99.99", 32}}) {
         ResetLayerStateForTests();
         g_p1.Init();
