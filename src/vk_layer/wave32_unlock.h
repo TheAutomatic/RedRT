@@ -28,6 +28,7 @@ struct Wave32Profile {
     std::string profile_id;
     std::string source_path;
     std::string backend;
+    std::string driver_family = "amd_proprietary";
     std::string driver_min_version;
     std::string driver_max_version;
     std::vector<std::string> contract_prerequisites;
@@ -72,7 +73,13 @@ struct PhysDevCaps {
     bool compute_full_subgroups = false;
     bool has_subgroup_size_control_ext = false;
     bool wave32_eligible = false;
+    VkDriverId driver_id{};
+    DriverVersion driver_version{};
+    bool driver_version_known = false;
 };
+
+void ReadVulkanDriverVersion(const VkPhysicalDeviceDriverProperties& props, PhysDevCaps& caps) noexcept;
+bool IsDriverInProfileRange(const Wave32Profile& profile, const PhysDevCaps& caps) noexcept;
 
 // Per-logical-device Wave32 state bound strictly from its parent (VkInstance, VkPhysicalDevice).
 struct DeviceWave32State {
@@ -85,7 +92,8 @@ struct DeviceWave32State {
 enum class DeviceCreateRewriteStatus {
     kIdempotentNoCopy,     // Features already VK_TRUE (and ext satisfied) -> zero-copy pNext
     kModified,             // Safely enabled via prefix-copy / prepend / extension append
-    kConflict,             // Cycle / unknown prefix node / promoted feature conflict / illegal dup
+    kUnknownPrefix,        // Valid chain with a prefix struct the layer cannot safely copy
+    kConflict,             // Cycle / promoted feature conflict / illegal duplicate
     kMissingExtension,     // effective_api_version < 1.3 and physical device lacks EXT
     kUnsupportedHardware,  // Physical device lacks subgroupSizeControl or computeFullSubgroups
 };
@@ -217,10 +225,11 @@ ComputePipelineBatchPlan PlanComputePipelinesForWave32(VkDevice device,
 // VUID-vkCmdBeginRenderPass-initialLayout-00895).
 // Returns true iff adding VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT is authorized by
 // profile ("rtx_remix_mipgen_color_attachment" + dxvk_remix_translation) and valid
-// against the physical device's optimalTilingFeatures and pNext chain.
+// against the physical device's format features and combined-usage image limits.
 bool ShouldAddMipgenColorAttachmentUsage(const Wave32Profile& profile,
                                          const VkImageCreateInfo* create_info,
                                          PFN_vkGetPhysicalDeviceFormatProperties get_fmt_props,
+                                         PFN_vkGetPhysicalDeviceImageFormatProperties2 get_image_fmt_props,
                                          VkPhysicalDevice phys) noexcept;
 
 }  // namespace rdna4

@@ -5,7 +5,7 @@
 # To activate a customized profile, copy this file to a non-example ".toml" path,
 # replace placeholder SHA-256 digests with values captured under REDRT_AUDIT=1,
 # and load it explicitly via:
-#   REDRT_ENABLE=1 REDRT_PROFILE=<path\to\your-profile.toml>
+#   REDRT_PROFILE=<path\to\your-profile.toml>
 
 [meta]
 id = "mc-rtx-remix-a00da12a-example"

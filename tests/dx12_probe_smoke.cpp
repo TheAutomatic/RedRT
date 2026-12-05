@@ -4,6 +4,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef WIDL_EXPLICIT_AGGREGATE_RETURNS
+#define WIDL_EXPLICIT_AGGREGATE_RETURNS
+#endif
 
 #include <windows.h>
 #include <d3d12.h>
@@ -111,7 +114,7 @@ int main() {
             dev->Release();
             return 6;
         }
-        // Verify restored vtable pointer still works safely after probe unload.
+        // Verify the pinned hook forwards after shutdown and FreeLibrary.
         dev->CreateShaderResourceView(nullptr, &srv_desc, cpu_handle);
         heap->Release();
     } else {
@@ -125,6 +128,11 @@ int main() {
     const DWORD mode_len = GetEnvironmentVariableW(L"REDRT_DIAG_MODE", mode_w, 64);
     const DWORD dir_len = GetEnvironmentVariableW(L"REDRT_DIAG_DIR", dir_w, MAX_PATH);
     if (mode_len > 0 && _wcsicmp(mode_w, L"lite") == 0 && dir_len > 0 && dir_len < MAX_PATH) {
+        if (GetModuleHandleW(L"redrt_dx12_probe.asi") != probe) {
+            std::fprintf(stderr, "Probe unloaded after installing hooks\n");
+            dev->Release();
+            return 7;
+        }
         wchar_t path_w[MAX_PATH]{};
         std::swprintf(path_w, MAX_PATH, L"%ls\\dx12_rt_summary_dx12_probe_smoke_%lu.json", dir_w,
                       static_cast<unsigned long>(GetCurrentProcessId()));

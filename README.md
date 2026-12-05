@@ -21,7 +21,7 @@
 |---|---|---|
 | **RTX Remix Wave32 Unlock** *(with OpenRR)* | RTX Remix Sparse Rendering activates when Ray Reconstruction (**OpenRR**) is enabled. RedRT uses [`rtx-remix-universal.toml`](profiles/rtx-remix-universal.toml) to unlock Compute Wave32 via `VK_EXT_subgroup_size_control` (matching `VkApplicationInfo.pEngineName`, `d3d9.dll` PE metadata, `remixbridge.dll` / `NvRemixBridge.exe`, and SPIR-V `LocalSize 32×32×1` + `OpGroupNonUniformBallot`) with **zero per-game shader SHA-256 lists** | Verified on Steam *Portal with RTX*: `38.81 FPS` (OpenRR only) → **`48.35 FPS`** (+RedRT) → **`53.36 FPS`** (+Vulkan zero-copy, **`2.54×`** vs. native `20.98 FPS`), zero visual artifacts |
 | **RTX Remix Mipgen VUID Fix** *(standalone)* | Works **without OpenRR**. Injects missing `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT` (strictly gated via `vkGetPhysicalDeviceFormatProperties`) for Remix API dynamic memory textures and runtime GPU mipgen targets, fixing `VUID-VkFramebufferCreateInfo-pAttachments-00877` / `00895` failures | Verified in *Minecraft RTX*: **6,000+ mipgen targets repaired** with **0 Vulkan validation errors**, fixing broken distant/emissive rendering |
-| **3-Tier RT Diagnostics** *(standalone)* | Works **without OpenRR**. Distinguishes hardware DXR / Vulkan RT execution from software-BVH fallbacks (such as NVIDIA `0x10DE` DXGI spoofing triggering software traversal) and records RT / Wave32 / `VUID` telemetry without external frame-capture suites | **`0%` overhead** in `off` (default passthrough); **`<0.1%` FPS impact** in `lite` telemetry mode; optional `full` validation troubleshooting |
+| **3-Tier RT Diagnostics** *(standalone)* | Works **without OpenRR**. Distinguishes hardware DXR / Vulkan RT execution from software-BVH fallbacks (such as NVIDIA `0x10DE` DXGI spoofing triggering software traversal) and records RT / Wave32 / `VUID` telemetry without external frame-capture suites | Diagnostics disabled by default; opt in to `lite` telemetry or `full` validation |
 | **Multi-Game RDNA4 Audit** | Hardware RGP, RRA BVH8, PresentMon, and live capability telemetry across 11 modern ray-traced titles | Documented findings in the [11-game RDNA4 audit report](docs/benchmarks/11_games_rdna4_rt_audit.md) |
 
 ---
@@ -55,7 +55,7 @@ Because RTX Remix sparse ray-tracing acceleration works together with **OpenRR**
    - Registers 64-bit `HKCU\SOFTWARE\Khronos\Vulkan\ImplicitLayers` (`REG_DWORD = 0`).
 3. Run **`uninstall_user_layer.cmd`** to remove the registry registration and `%LOCALAPPDATA%\RedRT\` cleanly.
 
-> Developers who prefer explicit opt-in loading over an always-registered implicit layer can use [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) and enable it per process with `REDRT_ENABLE=1`.
+> Developers who register [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) as an explicit layer can enable it per process with `VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock` (or `VK_INSTANCE_LAYERS=VK_LAYER_REDRT_unlock` on older loaders). For the implicit layer, use exactly `REDRT_DISABLE=1` to bypass loading; other truthy values may only disable RedRT after it has loaded.
 
 ---
 
@@ -68,7 +68,7 @@ Mesa RADV defaults to `subgroupSize = 64` on RDNA 2 / 3 / 3.5 / 4 (`min = 32, ma
    ```sh
    sh ./install_user_layer.sh              # auto-start implicit layer (~/.local/share/vulkan/implicit_layer.d/)
    # or:
-   sh ./install_user_layer.sh --explicit   # explicit opt-in (~/.local/share/vulkan/explicit_layer.d/, use REDRT_ENABLE=1)
+   sh ./install_user_layer.sh --explicit   # use VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock
    ```
    Files are staged under `${XDG_DATA_HOME:-$HOME/.local/share}/redrt/` (`redrt_layer.so` resolves sibling `profiles/` automatically via `dladdr()`).
 3. Uninstall cleanly with:
@@ -76,7 +76,7 @@ Mesa RADV defaults to `subgroupSize = 64` on RDNA 2 / 3 / 3.5 / 4 (`min = 32, ma
    sh ./uninstall_user_layer.sh            # add --purge to also delete ~/.config/redrt/
    ```
 
-> Pair with the Linux version of **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** (plus Mesa RADV with OpenRR) for Ray Reconstruction + RedRT Wave32 sparse RT end-to-end. For Flatpak Steam containers, use host Steam/native Vulkan paths or expose `~/.local/share/redrt` and `~/.local/share/vulkan/implicit_layer.d` via `--filesystem`.
+> The bundled RTX Remix profile's Wave32 driver range is for AMD Adrenalin, not Mesa RADV. On RADV, Wave32 reporting requires a custom profile with `driver_family = "mesa_radv"` and a verified Mesa version range. The Linux **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** can still be used with Mesa RADV and OpenRR for Ray Reconstruction. For Flatpak Steam containers, use host Steam/native Vulkan paths or expose `~/.local/share/redrt` and `~/.local/share/vulkan/implicit_layer.d` via `--filesystem`.
 
 ---
 
@@ -86,11 +86,15 @@ Mesa RADV defaults to `subgroupSize = 64` on RDNA 2 / 3 / 3.5 / 4 (`min = 32, ma
 
 Configure diagnostics in `%LOCALAPPDATA%\RedRT\diag.toml` (Linux: `~/.config/redrt/diag.toml`) or via environment variables (`REDRT_DIAG_MODE`, `REDRT_DIAG_DIR`, `REDRT_DIAG_TARGET`, `REDRT_DIAG_FLUSH_SEC`, `REDRT_DIAG_CONFIG`).
 
+On Linux, diagnostics default to a private `redrt` subdirectory of `$XDG_RUNTIME_DIR`, or of `$XDG_STATE_HOME` (default: `~/.local/state`) when no runtime directory is set. Append-only log and audit files stop accepting new records at 16 MiB; move or remove the file to resume recording.
+
 | Mode | Performance Cost | Behavior |
 |---|---|---|
-| **`off`** *(default)* | **`0%` (pure passthrough)** | Vulkan RT calls bypass RedRT directly at `vkGetDeviceProcAddr`; `redrt_dx12_probe.asi` exits immediately without hooking D3D12 or DXGI |
-| **`lite`** | **`<0.1%` (lock-free atomics)** | Records hardware TLAS/BLAS builds, `DispatchRays` / `TraceRays`, `CreateStateObject`, DXIL/SPIR-V Inline RayQuery pipelines, unlocked Wave32 compute dispatches, and DXGI/Vulkan adapter identity into `vk_rt_summary_<exe>_<pid>.json` / `dx12_rt_summary_<exe>_<pid>.json` |
+| **`off`** *(default)* | **No RT telemetry** | Vulkan RT commands bypass RedRT; core Vulkan dispatch still passes through layer intercepts, and matched profiles can still apply fixes. The DX12 probe does not install hooks. |
+| **`lite`** | **Counters and periodic summaries** | Records hardware TLAS/BLAS builds, `DispatchRays` / `TraceRays`, `CreateStateObject`, DXIL/SPIR-V Inline RayQuery pipelines, unlocked Wave32 compute dispatches, and DXGI/Vulkan adapter identity into `vk_rt_summary_<exe>_<pid>.json` / `dx12_rt_summary_<exe>_<pid>.json`. Vulkan uses dispatch locks, hashes and retains tracked shaders, and can write summaries synchronously on the calling thread. |
 | **`full`** | **Heavy (troubleshooting only)** | Enables `VK_LAYER_KHRONOS_validation` and RedRT audit JSONL (`REDRT_AUDIT_FILE`) alongside Lite counters to pinpoint `VUID` mismatches ("works on NVIDIA, black/corrupted on AMD") |
+
+Diagnostic and profile files are limited to 1 MiB and use a strict TOML subset: comments, bare keys, tables (including dotted table headers), arrays of tables, strings, booleans, integers, and arrays. Quoted or dotted keys, floats, inline tables, multiline strings, and `\u`/`\U` escapes are not supported. For Windows paths use literal strings, such as `output_dir = 'C:\Users\me\logs'`, or forward slashes, such as `output_dir = "C:/Users/me/logs"`. Invalid diagnostic TOML is reported to stderr; environment overrides still apply.
 
 ### Offline Cross-Log Analysis
 
@@ -103,12 +107,23 @@ python3 scripts/redrt_triage.py --dir /path/to/game_logs --lang zh --json
 python3 scripts/redrt_triage.py --self-test
 ```
 
+To fuzz the offline SPIR-V and DXBC/DXIL scanners with Clang, run:
+
+```bash
+clang++ -std=c++17 -g -I src -fsanitize=fuzzer,address,undefined \
+  tests/fuzz_shader_scanners.cpp src/common/{spirv_scanner,dxil_scanner,sha256}.cpp \
+  -o fuzz_shader_scanners
+./fuzz_shader_scanners -runs=10000
+```
+
 ---
 
 ## Compatibility & Anti-Cheat Notice
 
 > [!WARNING]
 > - **Pure DX11 / DX12 & non-matching Vulkan titles**: `redrt_layer.dll` is a Vulkan implicit layer and is **never loaded** by DirectX 11 or DirectX 12 games. Native Vulkan titles without a matching profile pass straight through with zero pipeline or shader changes. (`redrt_dx12_probe.asi` is strictly opt-in telemetry placed only in user-selected DX12 game directories.)
+> - **Wave32 reporting is scoped to compatible applications**: A matching profile can report `subgroupSize=32` before the first logical device is created to unlock the Remix sparse path. Only selected compute pipelines are forced to Wave32; unrelated compute, graphics, ray tracing, shader objects, and pipelines with inline SPIR-V keep their original subgroup behavior. Don't enable `report_subgroup_size_32` for applications that assume all shaders will use the reported size.
+> - **Driver ranges**: Wave32 profiles with `driver_min_version` or `driver_max_version` use inclusive numeric bounds from Vulkan driver properties. The default `driver_family = "amd_proprietary"` requires a numeric version in AMD's driver info; use `"mesa_radv"` for an explicitly verified Mesa RADV range. Missing, unrecognized or out-of-range versions leave Wave32 behavior unchanged.
 > - **Anti-cheat protected online games**: RedRT does **not** perform hidden background process scanning or automatic blocking. Strict kernel/user-mode anti-cheat systems may reject any unsigned global Vulkan implicit layer DLL on launch. If a protected online title refuses to launch, disable/uninstall RedRT in the launcher or set `REDRT_DISABLE=1` for that game so the Vulkan Loader bypasses RedRT completely.
 
 ---

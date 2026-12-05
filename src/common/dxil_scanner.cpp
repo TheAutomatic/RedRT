@@ -86,6 +86,8 @@ SubobjectLayout LookupSubobjectLayout64(uint32_t subobj_type) noexcept {
         case 27:  // RASTERIZER1 (inner 44 -> total 48)
         case 28:  // RASTERIZER2 (inner 40 -> total 48)
             return {48, false};
+        case 29:  // SERIALIZED_ROOT_SIGNATURE
+            return {24, false};
         default:
             return {0, false};
     }

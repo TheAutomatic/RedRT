@@ -4,6 +4,7 @@
 #include "common/toml_parser.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <fstream>
 #include <limits>
@@ -145,23 +146,26 @@ bool IsValidBackend(const std::string& backend) noexcept {
            backend == "native_d3d12";
 }
 
-bool IsValidVersionToken(const std::string& v) noexcept {
-    if (v.empty() || v.size() > 64) {
-        return false;
-    }
-    bool has_digit = false;
-    for (char c : v) {
-        if (std::isdigit(static_cast<unsigned char>(c))) {
-            has_digit = true;
-        } else if (c != '.' && c != '-' && c != '+' &&
-                   !std::isalpha(static_cast<unsigned char>(c))) {
+}  // namespace
+
+bool ParseDriverVersion(std::string_view text, DriverVersion& version) noexcept {
+    version = {};
+    for (size_t i = 0; i < version.size() && !text.empty(); ++i) {
+        const char* end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, version[i]);
+        if (result.ec != std::errc{}) {
             return false;
         }
+        if (result.ptr == end) {
+            return i >= 2;
+        }
+        if (*result.ptr != '.') {
+            return false;
+        }
+        text.remove_prefix(static_cast<size_t>(result.ptr - text.data()) + 1);
     }
-    return has_digit;
+    return false;
 }
-
-}  // namespace
 
 bool IsValidHexSha256(const std::string& s) noexcept {
     if (s.size() != 64) {
@@ -244,6 +248,7 @@ ProfileLoadResult ParseProfileTomlString(const std::string& content,
         "match_module",
         "match_module_fingerprint",
         "require_all_fingerprints",
+        "driver_family",
         "driver_min_version",
         "driver_max_version",
         "min_driver_note",
@@ -268,6 +273,7 @@ ProfileLoadResult ParseProfileTomlString(const std::string& content,
                                  res.profile.match_rule.match_module_fingerprints, false, err) ||
         !ReadOptionalBool(meta, "require_all_fingerprints",
                           res.profile.match_rule.require_all_fingerprints, err) ||
+        !ReadOptionalString(meta, "driver_family", res.profile.driver_family, err) ||
         !ReadOptionalString(meta, "driver_min_version", res.profile.driver_min_version, err) ||
         !ReadOptionalString(meta, "driver_max_version", res.profile.driver_max_version, err) ||
         !ReadOptionalString(meta, "min_driver_note", res.profile.min_driver_note, err) ||
@@ -309,11 +315,19 @@ ProfileLoadResult ParseProfileTomlString(const std::string& content,
             return res;
         }
     }
-    if (!res.profile.driver_min_version.empty() && !IsValidVersionToken(res.profile.driver_min_version)) {
+    if (res.profile.driver_family != "amd_proprietary" && res.profile.driver_family != "mesa_radv") {
+        res.error = source_label + ": [meta].driver_family must be amd_proprietary or mesa_radv";
+        return res;
+    }
+    DriverVersion driver_min{};
+    DriverVersion driver_max{};
+    if (!res.profile.driver_min_version.empty() &&
+        !ParseDriverVersion(res.profile.driver_min_version, driver_min)) {
         res.error = source_label + ": [meta].driver_min_version has invalid format";
         return res;
     }
-    if (!res.profile.driver_max_version.empty() && !IsValidVersionToken(res.profile.driver_max_version)) {
+    if (!res.profile.driver_max_version.empty() &&
+        (!ParseDriverVersion(res.profile.driver_max_version, driver_max) || driver_max < driver_min)) {
         res.error = source_label + ": [meta].driver_max_version has invalid format";
         return res;
     }
@@ -496,6 +510,11 @@ ProfileLoadResult ParseProfileTomlString(const std::string& content,
     // Vulkan-compatible backend, driver range, anti-cheat guard, AND explicitly
     // declares its contract prerequisites.
     if (res.profile.report_subgroup_size_32) {
+        if (res.profile.required_subgroup_size != 32) {
+            res.error = source_label +
+                        ": report_subgroup_size_32=true requires required_subgroup_size=32";
+            return res;
+        }
         if (res.profile.backend == "native_d3d12") {
             res.error = source_label +
                         ": report_subgroup_size_32=true is forbidden for native_d3d12 backend";
@@ -540,8 +559,14 @@ ProfileLoadResult LoadProfileFromFile(const std::string& file_path) {
     }
     std::string contents;
     char buf[4096];
+    constexpr size_t kMaxProfileBytes = 1024 * 1024;
     while (true) {
         const size_t n = std::fread(buf, 1, sizeof(buf), fp);
+        if (n > kMaxProfileBytes - contents.size()) {
+            std::fclose(fp);
+            res.error = "profile file exceeds 1 MiB: '" + file_path + "'";
+            return res;
+        }
         if (n > 0) {
             contents.append(buf, n);
         }

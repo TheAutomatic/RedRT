@@ -21,7 +21,7 @@
 |---|---|---|
 | **RTX Remix Wave32 稀疏光追解锁** *（需配 OpenRR）* | RTX Remix 的稀疏光追仅在开启光线重建（**OpenRR**）时启用；RedRT 通过 [`rtx-remix-universal.toml`](profiles/rtx-remix-universal.toml) 结合多重身份识别（`VkApplicationInfo.pEngineName`、`d3d9.dll` PE 元数据、`remixbridge.dll` / `NvRemixBridge.exe`）与 SPIR-V 结构指纹（`LocalSize 32×32×1` + `OpGroupNonUniformBallot`）解锁 Compute Wave32，**无需维护着色器 SHA-256 列表** | Steam *Portal with RTX* 实测：`38.81 FPS`（单开 OpenRR）→ **`48.35 FPS`**（叠加 RedRT）→ **`53.36 FPS`**（再配 Vulkan 零拷贝，较原生 `20.98 FPS` 达 **`2.54×`**），画面零异常 |
 | **RTX Remix Mipgen 黑贴图修复** *（可独立生效）* | **无需 OpenRR 即可独立生效**。为 Remix API 内存纹理及运行时 GPU 下采样目标按格式能力表安全补齐 `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`（严格经 `vkGetPhysicalDeviceFormatProperties` 校验后透传/回退），根治 `VUID-00877` / `00895` 校验丢弃 | *Minecraft RTX* 实测：**修复 6,000+ mipgen 渲染目标，Vulkan 校验 0 报错**，解决远景贴图与自发光发黑缺失 |
-| **三档位零开销光追体检** *（可独立生效）* | **无需 OpenRR 即可独立运行**，无需额外安装大型抓帧工具即可自动判断硬件 DXR / Vulkan 光追是否真正开启、是否被 N 卡伪装（`0x10DE`）误导回软件 BVH，并采集 Wave32 与 `VUID` 报错线索 | **`off`（默认）0% 性能开销**；**`lite` <0.1% 开销**（纯原子计数）；`full` 专供排错 |
+| **三档位光追体检** *（可独立生效）* | **无需 OpenRR 即可独立运行**，无需额外安装大型抓帧工具即可自动判断硬件 DXR / Vulkan 光追是否真正开启、是否被 N 卡伪装（`0x10DE`）误导回软件 BVH，并采集 Wave32 与 `VUID` 报错线索 | 默认关闭诊断；可选择 `lite` 遥测或 `full` 验证 |
 | **11 款现代光追大作联合审计** | 基于 RGP、RRA BVH8、PresentMon 与实机探针完成的跨引擎光追瓶颈画像 | 详见 [11 款 RDNA4 光追游戏实测审计报告](docs/benchmarks/11_games_rdna4_rt_audit.md) |
 
 ---
@@ -55,7 +55,7 @@
    - 写入 64 位用户注册表 `HKCU\SOFTWARE\Khronos\Vulkan\ImplicitLayers`（`REG_DWORD = 0`）。
 3. 如需卸载，运行 **`uninstall_user_layer.cmd`** 即可清理注册表与层文件。
 
-> 开发者如需显式按需启用而非全局隐式加载，可使用 [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) 搭配环境变量 `REDRT_ENABLE=1`。
+> 将 [`manifests/VK_LAYER_REDRT_unlock.json`](manifests/VK_LAYER_REDRT_unlock.json) 注册为显式层后，可按进程设置 `VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock`（旧版加载器使用 `VK_INSTANCE_LAYERS=VK_LAYER_REDRT_unlock`）。对于隐式层，请使用确切的 `REDRT_DISABLE=1` 阻止加载；其他真值可能只会停用已加载的 RedRT。
 
 ---
 
@@ -68,7 +68,7 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
    ```sh
    sh ./install_user_layer.sh              # 默认写入 ~/.local/share/vulkan/implicit_layer.d/ 自动生效
    # 或改用显式按需模式：
-   sh ./install_user_layer.sh --explicit   # 写入 explicit_layer.d/，游玩时加 REDRT_ENABLE=1
+   sh ./install_user_layer.sh --explicit   # 游玩时设置 VK_LOADER_LAYERS_ENABLE=VK_LAYER_REDRT_unlock
    ```
    二进制与 `profiles/*.toml` 会安装到 `${XDG_DATA_HOME:-$HOME/.local/share}/redrt/`（`redrt_layer.so` 通过 `dladdr()` 自动定位同级 `profiles/`）。
 3. 卸载清理：
@@ -76,7 +76,7 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
    sh ./uninstall_user_layer.sh            # 加 --purge 可一并清除 ~/.config/redrt/ 诊断配置与日志
    ```
 
-> 推荐搭配 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** 的 Linux 版（与 Mesa RADV + OpenRR 配合）完成光追重建与 Wave32 稀疏光追全链路部署。Flatpak 版 Steam 若走容器沙盒，需先将 `~/.local/share/redrt` 与 `~/.local/share/vulkan/implicit_layer.d` 纳入权限或改用原生系统包版 Steam。
+> 内置 RTX Remix 配置的 Wave32 驱动范围仅适用于 AMD Adrenalin，不适用于 Mesa RADV。要在 RADV 上回报 Wave32，需使用设有 `driver_family = "mesa_radv"` 和已验证 Mesa 版本范围的自定义配置。光追重建仍可使用 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** 的 Linux 版搭配 Mesa RADV 和 OpenRR。Flatpak 版 Steam 若走容器沙盒，需先将 `~/.local/share/redrt` 与 `~/.local/share/vulkan/implicit_layer.d` 纳入权限或改用原生系统包版 Steam。
 
 ---
 
@@ -86,11 +86,15 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
 
 配置文件位于 `%LOCALAPPDATA%\RedRT\diag.toml`（Linux：`~/.config/redrt/diag.toml`），也支持通过环境变量 `REDRT_DIAG_MODE`、`REDRT_DIAG_DIR`、`REDRT_DIAG_TARGET`、`REDRT_DIAG_FLUSH_SEC`、`REDRT_DIAG_CONFIG` 覆盖：
 
+Linux 诊断文件默认保存在 `$XDG_RUNTIME_DIR` 下的私有 `redrt` 子目录；未设置时使用 `$XDG_STATE_HOME`（默认为 `~/.local/state`）。日志与审计文件达到 16 MiB 后停止追加；移动或删除文件即可恢复记录。
+
 | 档位 | 对游戏帧率影响 | 行为机制 |
 |---|---|---|
-| **`off`** *(默认)* | **`0%`（零开销纯透传）** | Vulkan 光追相关 `vkGetDeviceProcAddr` 入口完全绕过本层；DX12 探针不挂接任何 D3D12/DXGI Hook 直接退出 |
-| **`lite`** | **`<0.1%`（无锁原子计数）** | 不抓帧，仅轻量记录硬件 TLAS/BLAS 构建、`DispatchRays` / `TraceRays`、`CreateStateObject`、DXIL/SPIR-V Inline RayQuery 管线、Wave32 解锁数量及显卡 VendorId，输出 `vk_rt_summary_<exe>_<pid>.json` 与 `dx12_rt_summary_<exe>_<pid>.json` |
+| **`off`** *(默认)* | **不采集光追遥测** | Vulkan 光追命令绕过本层，但核心 Vulkan 调用仍经过本层，匹配的配置仍可应用修复。DX12 探针不安装 Hook。 |
+| **`lite`** | **计数与定期汇总** | 不抓帧，记录硬件 TLAS/BLAS 构建、`DispatchRays` / `TraceRays`、`CreateStateObject`、DXIL/SPIR-V Inline RayQuery 管线、Wave32 解锁数量及显卡 VendorId，输出 `vk_rt_summary_<exe>_<pid>.json` 与 `dx12_rt_summary_<exe>_<pid>.json`。Vulkan 仍使用分发锁、计算并保存着色器哈希与代码，并可能在调用线程同步写入汇总。 |
 | **`full`** | **明显掉帧（仅排查异常时使用）** | 在轻量采集基础上联动 `VK_LAYER_KHRONOS_validation` 与审计 JSONL（`REDRT_AUDIT_FILE`），专用于定位“N 卡正常、A 卡黑屏/缺模型”的 Vulkan `VUID` 报错 |
+
+诊断配置与配置文件大小上限为 1 MiB，使用严格 TOML 子集：支持注释、裸键、表（含点分表头）、表数组、字符串、布尔值、整数及数组。不支持引号键、点分键、浮点数、内联表、多行字符串或 `\u`/`\U` 转义。Windows 路径请使用字面量字符串（如 `output_dir = 'C:\Users\me\logs'`）或正斜杠（如 `output_dir = "C:/Users/me/logs"`）。诊断 TOML 解析错误会输出到标准错误，环境变量仍可覆盖配置。
 
 ### 离线联合诊断命令行
 
@@ -109,6 +113,7 @@ python3 scripts/redrt_triage.py --self-test
 
 > [!WARNING]
 > - **纯 DX11 / DX12 与其他 Vulkan 游戏零影响**：`redrt_layer.dll` 是标准 Vulkan 隐式层，纯 DirectX 11 / DirectX 12 游戏完全不会将其加载进内存；未命中适配规则的原生 Vulkan 游戏也仅作纯透传，不改动任何着色器与管线。（`redrt_dx12_probe.asi` 仅在你手动为某款 DX12 游戏开启诊断时按需加载。）
+> - **Wave32 上报仅适用于兼容应用**：匹配的配置可在创建首个逻辑设备前上报 `subgroupSize=32`，解锁 Remix 稀疏渲染。仅指定计算管线强制 Wave32；其他计算、图形、光追、着色器对象和使用内联 SPIR-V 的管线保留原有行为。若应用假定所有着色器都遵循上报值，请勿启用 `report_subgroup_size_32`。
 > - **带反作弊网游风险自控**：RedRT **不内置**后台进程扫描或自动硬拦截，以免因系统后台服务误伤正常单机游戏。但部分强内核反作弊网游可能会拦截或拒绝未签名的全局 Vulkan 隐式层 DLL；若遇到个别网游无法启动或报错，在启动器中卸载/停用 RedRT，或为该游戏设置环境变量 `REDRT_DISABLE=1` 即可由 Vulkan Loader 直接旁路。
 
 ---

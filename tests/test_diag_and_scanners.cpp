@@ -3,7 +3,10 @@
 #include "common/diag_config.h"
 #include "common/dxil_scanner.h"
 #include "common/logger.h"
+#include "common/profile_loader.h"
+#include "common/sha256.h"
 #include "common/spirv_scanner.h"
+#include "common/toml_parser.h"
 #include "vk_layer/layer_entry.h"
 
 #include <cstdio>
@@ -15,6 +18,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -386,6 +390,31 @@ VkDevice SetupMockVulkanDevice(VkInstance inst) {
 
 }  // namespace
 
+RDNA4_TEST(Sha256KnownAnswerVectors) {
+    EXPECT_EQ(ComputeSha256Hex(nullptr, 0),
+              std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    EXPECT_EQ(ComputeSha256Hex("abc", 3),
+              std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    const std::string million_a(1000000, 'a');
+    EXPECT_EQ(ComputeSha256Hex(million_a.data(), million_a.size()),
+              std::string("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"));
+}
+
+RDNA4_TEST(TomlParserEscapeIntegerAndDepthBoundaries) {
+    const auto valid = ParseTomlStrict("basic = \"a\\tb\"\nliteral = 'a\\tb'\n"
+                                       "min = -9223372036854775808\n");
+    EXPECT_TRUE(valid.ok);
+    const auto& root = valid.doc.tables.at("");
+    EXPECT_EQ(root.at("basic").str_val, std::string("a\tb"));
+    EXPECT_EQ(root.at("literal").str_val, std::string("a\\tb"));
+    EXPECT_EQ(root.at("min").int_val, INT64_MIN);
+    EXPECT_FALSE(ParseTomlStrict("val = \"\\u1234\"\n").ok);
+    EXPECT_FALSE(ParseTomlStrict("val = 9223372036854775808\n").ok);
+    EXPECT_FALSE(ParseTomlStrict("val = -9223372036854775809\n").ok);
+    EXPECT_TRUE(ParseTomlStrict("val = [[[[[[[[[0]]]]]]]]]\n").ok);
+    EXPECT_FALSE(ParseTomlStrict("val = [[[[[[[[[[0]]]]]]]]]]\n").ok);
+}
+
 RDNA4_TEST(DiagConfigPrecedenceAndEscaping) {
     ResetLayerStateForTests();
     const std::string cfg_path = MakeTempPath("diag.toml");
@@ -425,6 +454,85 @@ RDNA4_TEST(DiagConfigPrecedenceAndEscaping) {
     std::remove(cfg_path.c_str());
     ResetLayerStateForTests();
 }
+
+RDNA4_TEST(DiagReportsTomlErrorsAndProfilesRejectOversizedFiles) {
+    ResetLayerStateForTests();
+    const std::string cfg = MakeTempPath("invalid_diag.toml");
+    EXPECT_TRUE(WriteFileAtomic(cfg, "[diag]\noutput_dir = \"C:\\Users\\Test\"\n"));
+    SetDiagConfigPathForTests(cfg);
+#if !defined(_WIN32)
+    const std::string log = MakeTempPath("invalid_diag.log");
+    const int saved_stderr = dup(STDERR_FILENO);
+    FILE* capture = std::fopen(log.c_str(), "w");
+    if (saved_stderr >= 0 && capture) {
+        EXPECT_TRUE(dup2(fileno(capture), STDERR_FILENO) >= 0);
+        const auto mode = LoadDiagConfig().mode;
+        const int restored = dup2(saved_stderr, STDERR_FILENO);
+        std::fclose(capture);
+        close(saved_stderr);
+        EXPECT_TRUE(restored >= 0);
+        EXPECT_EQ(mode, DiagMode::kOff);
+        EXPECT_TRUE(ReadWholeFile(log).find("at line 2") != std::string::npos);
+    } else {
+        if (capture) std::fclose(capture);
+        if (saved_stderr >= 0) close(saved_stderr);
+        EXPECT_TRUE(false);
+    }
+    std::remove(log.c_str());
+#else
+    EXPECT_EQ(LoadDiagConfig().mode, DiagMode::kOff);
+#endif
+
+    EXPECT_TRUE(WriteFileAtomic(cfg, std::string(1024 * 1024 + 1, ' ')));
+    const auto oversized = LoadProfileFromFile(cfg);
+    EXPECT_FALSE(oversized.ok);
+    EXPECT_TRUE(oversized.error.find("exceeds 1 MiB") != std::string::npos);
+    std::remove(cfg.c_str());
+    ResetLayerStateForTests();
+}
+
+#if !defined(_WIN32)
+RDNA4_TEST(LinuxDiagFilesArePrivateAndAuditRejectsSymlinksAndFullFiles) {
+    char root[] = "/tmp/redrt_diag_test_XXXXXX";
+    if (!mkdtemp(root)) {
+        EXPECT_TRUE(false);
+        return;
+    }
+    SetEnvOverrideForTests("XDG_RUNTIME_DIR", root);
+    const std::string diag_dir = JoinPathPortable(root, "redrt");
+    EXPECT_EQ(ResolveDefaultDiagOutputDir(), diag_dir);
+    struct stat st {};
+    EXPECT_EQ(stat(diag_dir.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0700u);
+
+    const std::string target = JoinPathPortable(diag_dir, "target");
+    const std::string audit = JoinPathPortable(diag_dir, "audit.jsonl");
+    EXPECT_TRUE(WriteFileAtomic(target, "keep"));
+    EXPECT_EQ(stat(target.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600u);
+    EXPECT_EQ(symlink(target.c_str(), audit.c_str()), 0);
+    SetAuditFilePathForTests(audit);
+    EXPECT_TRUE(WriteAuditJsonlRecord({}).empty());
+    EXPECT_EQ(ReadWholeFile(target), std::string("keep"));
+    std::remove(audit.c_str());
+
+    EXPECT_EQ(WriteAuditJsonlRecord({}), audit);
+    constexpr off_t cap = 16 * 1024 * 1024;
+    EXPECT_EQ(truncate(audit.c_str(), cap), 0);
+    EXPECT_TRUE(WriteAuditJsonlRecord({}).empty());
+    EXPECT_EQ(stat(audit.c_str(), &st), 0);
+    EXPECT_EQ(st.st_size, cap);
+
+    std::remove(audit.c_str());
+    std::remove(target.c_str());
+    rmdir(diag_dir.c_str());
+    EXPECT_EQ(symlink(root, diag_dir.c_str()), 0);
+    EXPECT_TRUE(ResolveDefaultDiagOutputDir().empty());
+    std::remove(diag_dir.c_str());
+    rmdir(root);
+    ResetLayerStateForTests();
+}
+#endif
 
 RDNA4_TEST(DxilAndPsoStreamScanners) {
     auto yes = BuildSyntheticDxbc(true, true, kD3dShaderRequiresRaytracingTier11 | 0x4u);
@@ -497,8 +605,8 @@ RDNA4_TEST(DxilAndPsoStreamScanners) {
     std::memcpy(trunc_sfi0.data() + 24, &trunc_total, 4);
     EXPECT_FALSE(ScanDxbcShaderFeatures(trunc_sfi0.data(), trunc_sfi0.size()).requires_raytracing_tier_1_1);
 
-    // Win64 extended stream: AS(24: 24B), MS(25: 24B), DS2(26: 64B), RAST1(27: 48B), RAST2(28: 48B), CS(6: 24B)
-    std::vector<uint8_t> ext_stream(24 + 24 + 64 + 48 + 48 + 24, 0u);
+    // Win64 extended stream: AS, MS, DS2, RAST1, RAST2, serialized root signature, CS.
+    std::vector<uint8_t> ext_stream(24 + 24 + 64 + 48 + 48 + 24 + 24, 0u);
     size_t eoff = 0;
     auto write_e32 = [&](size_t pos, uint32_t v) { std::memcpy(ext_stream.data() + pos, &v, 4); };
     auto write_e64 = [&](size_t pos, uint64_t v) { std::memcpy(ext_stream.data() + pos, &v, 8); };
@@ -507,6 +615,7 @@ RDNA4_TEST(DxilAndPsoStreamScanners) {
     write_e32(eoff, 26u); eoff += 64;
     write_e32(eoff, 27u); eoff += 48;
     write_e32(eoff, 28u); eoff += 48;
+    write_e32(eoff, 29u); eoff += 24;
     write_e32(eoff, 6u);
     write_e64(eoff + 8, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ildb.data())));
     write_e64(eoff + 16, static_cast<uint64_t>(ildb.size()));

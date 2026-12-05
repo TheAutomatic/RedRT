@@ -91,7 +91,7 @@ RDNA4_TEST(PNextPrefixCopy_UnknownNodeBeforeTargetReturnsSafePassthrough) {
         {},
         copy);
 
-    EXPECT_EQ(status, PNextPrefixCopyStatus::kConflictSafePassthrough);
+    EXPECT_EQ(status, PNextPrefixCopyStatus::kUnknownPrefix);
     EXPECT_EQ(copy.CopiedNodeCount(), size_t{0});
 }
 

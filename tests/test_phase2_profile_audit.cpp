@@ -362,6 +362,13 @@ VKAPI_ATTR VkResult VKAPI_CALL P2CreateComputePipelines(VkDevice,
 
 VKAPI_ATTR void VKAPI_CALL P2DestroyPipeline(VkDevice, VkPipeline, const VkAllocationCallbacks*) {}
 
+VKAPI_ATTR VkResult VKAPI_CALL P2GetPhysImageFormatProps2(
+    VkPhysicalDevice, const VkPhysicalDeviceImageFormatInfo2* info, VkImageFormatProperties2* props) {
+    EXPECT_TRUE((info->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0);
+    props->imageFormatProperties = {{1024, 1024, 1}, 10, 8, VK_SAMPLE_COUNT_1_BIT, 0};
+    return VK_SUCCESS;
+}
+
 VKAPI_ATTR void VKAPI_CALL P2GetPhysFormatProps(VkPhysicalDevice,
                                                 VkFormat format,
                                                 VkFormatProperties* pProps) {
@@ -447,6 +454,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL P2InstanceProcAddr(VkInstance, const ch
         return reinterpret_cast<PFN_vkVoidFunction>(&P2EnumDevExts);
     if (std::strcmp(pName, "vkGetPhysicalDeviceFormatProperties") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&P2GetPhysFormatProps);
+    if (std::strcmp(pName, "vkGetPhysicalDeviceImageFormatProperties2") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&P2GetPhysImageFormatProps2);
     if (std::strcmp(pName, "vkCreateDevice") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&P2CreateDevice);
     if (std::strcmp(pName, "vkCreateImage") == 0)
@@ -454,7 +463,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL P2InstanceProcAddr(VkInstance, const ch
     return nullptr;
 }
 
-VkInstance CreateP2Instance(uint32_t app_api_version = VK_API_VERSION_1_3) {
+VkInstance CreateP2Instance(uint32_t app_api_version = VK_API_VERSION_1_3,
+                            const char* engine = nullptr) {
     auto create_inst = reinterpret_cast<PFN_vkCreateInstance>(
         vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance"));
     EXPECT_TRUE(create_inst != nullptr);
@@ -462,6 +472,7 @@ VkInstance CreateP2Instance(uint32_t app_api_version = VK_API_VERSION_1_3) {
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.apiVersion = app_api_version;
+    app.pEngineName = engine;
 
     VkLayerInstanceLink tail{};
     VkLayerInstanceLink head{&tail, &P2InstanceProcAddr, nullptr};
@@ -677,6 +688,7 @@ contract_prerequisites = ["verified_single_build", "verified_driver_range"]
     const ProfileLoadResult ok = ParseProfileTomlString(valid_spoof);
     EXPECT_TRUE(ok.ok);
     EXPECT_TRUE(ok.profile.report_subgroup_size_32);
+    EXPECT_FALSE(ParseProfileTomlString(valid_spoof + "required_subgroup_size = 64\n").ok);
 }
 
 // -----------------------------------------------------------------------------
@@ -1177,6 +1189,26 @@ RDNA4_TEST(Phase2_MixedBatchPartialSuccessAndEarlyReturnOnFailureBit) {
         EXPECT_EQ(QueryTrackedPipelineCountForTests(), size_t{3});  // +1 new valid pipeline
     }
 
+    // An ordinary Vulkan error can also leave a partially created batch.
+    {
+        g_p2.fail_slot_index = 1;
+        g_p2.fail_slot_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        VkComputePipelineCreateInfo batch[2] = {};
+        for (auto& ci : batch) {
+            ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            ci.stage.module = mod_target;
+            ci.stage.pName = "main";
+        }
+        VkPipeline pipes[2]{};
+        EXPECT_EQ(create_cp(dev, VK_NULL_HANDLE, 2, batch, nullptr, pipes),
+                  VK_ERROR_OUT_OF_DEVICE_MEMORY);
+        EXPECT_NE(pipes[0], VK_NULL_HANDLE);
+        EXPECT_EQ(pipes[1], VK_NULL_HANDLE);
+        EXPECT_EQ(QueryTrackedPipelineCountForTests(), size_t{4});
+    }
+
     std::remove(toml_path.c_str());
 }
 
@@ -1509,6 +1541,41 @@ RDNA4_TEST(Phase2_RedRtRebrandEnvPrecedenceAndLayerProperties) {
     std::filesystem::remove_all(tmp_legacy);
 }
 
+RDNA4_TEST(Phase2_LateRemixMatchDoesNotChangeExistingDevice) {
+    ResetLayerStateForTests();
+    g_p2.Init();
+    ProcessSnapshot snapshot;
+    snapshot.process_name = "unmatched.exe";
+    SetProcessSnapshotOverrideForTests(snapshot);
+    SetEnvOverrideForTests("REDRT_PROFILE_DIR", std::string(RDNA4_SOURCE_DIR) + "/profiles");
+    VkInstance inst = CreateP2Instance();
+    EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kDefaultPassthrough);
+    VkDevice dev = CreateP2Device(inst);
+    CreateP2Instance(VK_API_VERSION_1_3, "DXVK_Remix");
+    EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kActiveProfile);
+
+    auto create_image = reinterpret_cast<PFN_vkCreateImage>(
+        vkGetDeviceProcAddr(dev, "vkCreateImage"));
+    VkImageCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = VK_FORMAT_R8G8B8A8_SRGB;
+    ci.extent = {256, 256, 1};
+    ci.mipLevels = 9;
+    ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkImage img = VK_NULL_HANDLE;
+    EXPECT_EQ(create_image(dev, &ci, nullptr, &img), VK_SUCCESS);
+    EXPECT_EQ(g_p2.captured_image_usages[0], ci.usage);
+
+    auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(
+        vkGetInstanceProcAddr(inst, "vkDestroyInstance"));
+    destroy_instance(inst, nullptr);
+    EXPECT_EQ(create_image(dev, &ci, nullptr, &img), VK_ERROR_OUT_OF_HOST_MEMORY);
+}
+
 RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
     // Load the real universal RTX Remix profile (which includes "rtx_remix_mipgen_color_attachment").
     const auto prof_res =
@@ -1534,32 +1601,32 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
 
         // Eligible RGBA8_SRGB mipmapped 2D texture -> TRUE.
         EXPECT_TRUE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &base, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &base, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Already has COLOR_ATTACHMENT_BIT -> FALSE (idempotent no-op).
         VkImageCreateInfo already = base;
         already.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &already, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &already, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // mipLevels == 1 -> FALSE.
         VkImageCreateInfo single_mip = base;
         single_mip.mipLevels = 1;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &single_mip, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &single_mip, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Compressed BC7 format (no COLOR_ATTACHMENT optimal feature) -> FALSE.
         VkImageCreateInfo bc7 = base;
         bc7.format = VK_FORMAT_BC7_UNORM_BLOCK;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &bc7, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &bc7, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Depth/stencil usage -> FALSE.
         VkImageCreateInfo depth = base;
         depth.format = VK_FORMAT_D32_SFLOAT;
         depth.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &depth, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &depth, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // External memory pNext -> FALSE.
         VkExternalMemoryImageCreateInfo ext_mem{};
@@ -1567,7 +1634,7 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
         VkImageCreateInfo ext_img = base;
         ext_img.pNext = &ext_mem;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &ext_img, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &ext_img, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // VkImageFormatListCreateInfo with non-renderable view format without EXTENDED_USAGE -> FALSE.
         const VkFormat bad_fmts[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_E5B9G9R9_UFLOAT_PACK32};
@@ -1579,7 +1646,21 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
         listed_bad.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         listed_bad.pNext = &bad_list;
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &listed_bad, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &listed_bad, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+
+        listed_bad.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+        EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+            remix_prof, &listed_bad, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+        listed_bad.pNext = nullptr;
+        EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+            remix_prof, &listed_bad, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+
+        for (VkImageCreateFlags flag : {VK_IMAGE_CREATE_ALIAS_BIT, VK_IMAGE_CREATE_DISJOINT_BIT}) {
+            VkImageCreateInfo aliased_or_disjoint = base;
+            aliased_or_disjoint.flags = flag;
+            EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+                remix_prof, &aliased_or_disjoint, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+        }
 
         // VkImageFormatListCreateInfo with all renderable view formats -> TRUE.
         const VkFormat good_fmts[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
@@ -1591,13 +1672,18 @@ RDNA4_TEST(Phase2_RtxRemixMipgenColorAttachmentGateAndFallback) {
         listed_good.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         listed_good.pNext = &good_list;
         EXPECT_TRUE(ShouldAddMipgenColorAttachmentUsage(
-            remix_prof, &listed_good, &P2GetPhysFormatProps, g_p2.Phys()));
+            remix_prof, &listed_good, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
+
+        VkImageCreateInfo too_large = base;
+        too_large.extent.width = 2048;
+        EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
+            remix_prof, &too_large, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
 
         // Non-Remix backend ("native_vulkan") -> FALSE even if rule string is present.
         Wave32Profile non_remix = remix_prof;
         non_remix.backend = "native_vulkan";
         EXPECT_FALSE(ShouldAddMipgenColorAttachmentUsage(
-            non_remix, &base, &P2GetPhysFormatProps, g_p2.Phys()));
+            non_remix, &base, &P2GetPhysFormatProps, &P2GetPhysImageFormatProps2, g_p2.Phys()));
     }
 
     // 2. End-to-end LayerCreateImage via vkGetDeviceProcAddr & vkGetInstanceProcAddr:

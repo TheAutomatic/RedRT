@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -57,13 +58,22 @@ struct InstanceDispatch {
     PFN_vkGetPhysicalDeviceFeatures2 GetPhysicalDeviceFeatures2 = nullptr;
     PFN_vkGetPhysicalDeviceFeatures2KHR GetPhysicalDeviceFeatures2KHR = nullptr;
     PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 GetPhysicalDeviceImageFormatProperties2 = nullptr;
+};
+
+struct RuntimePolicy {
+    std::shared_ptr<const Wave32Profile> profile;
+    LayerRuntimeMode mode = LayerRuntimeMode::kDefaultPassthrough;
+    bool audit_or_dump = false;
 };
 
 struct DeviceDispatch {
     VkDevice device = VK_NULL_HANDLE;
+    VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical_device = VK_NULL_HANDLE;
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr = nullptr;
     PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 GetPhysicalDeviceImageFormatProperties2 = nullptr;
     PFN_vkDestroyDevice DestroyDevice = nullptr;
     PFN_vkCreateImage CreateImage = nullptr;
     PFN_vkCreateShaderModule CreateShaderModule = nullptr;
@@ -76,6 +86,7 @@ struct DeviceDispatch {
     PFN_vkCmdTraceRaysKHR CmdTraceRaysKHR = nullptr;
     PFN_vkCmdTraceRaysIndirectKHR CmdTraceRaysIndirectKHR = nullptr;
     DeviceWave32State wave32;
+    RuntimePolicy policy;
 };
 
 struct VkDiagDeviceMeta {
@@ -108,16 +119,18 @@ struct PhysDevRecord {
     bool caps_probed = false;
     PhysDevCaps caps;
     bool promised_wave32 = false;
+    size_t unpromised_creates_in_flight = 0;
+    bool unpromised_device_created = false;
 };
 
 RwLock g_dispatch_lock;
-std::unordered_map<void*, InstanceDispatch> g_instance_dispatch;
-std::unordered_map<void*, DeviceDispatch> g_device_dispatch;
+auto& g_instance_dispatch = *new std::unordered_map<void*, InstanceDispatch>;
+auto& g_device_dispatch = *new std::unordered_map<void*, DeviceDispatch>;
 
 RwLock g_phys_state_lock;
-std::unordered_map<PhysDevKey, PhysDevRecord, PhysDevKeyHash> g_phys_records;
+auto& g_phys_records = *new std::unordered_map<PhysDevKey, PhysDevRecord, PhysDevKeyHash>;
 
-ShaderModuleTable g_shader_table;
+auto& g_shader_table = *new ShaderModuleTable;
 
 RwLock g_guard_lock;
 bool g_guard_evaluated = false;
@@ -129,7 +142,7 @@ std::string g_process_name_cached;
 std::string g_vk_engine_name;
 std::string g_vk_app_name;
 GuardDecision g_guard_decision;
-std::optional<Wave32Profile> g_active_profile;
+std::shared_ptr<const Wave32Profile> g_active_profile;
 std::optional<Wave32Profile> g_test_profile_override;
 std::optional<ProcessSnapshot> g_test_snapshot_override;
 
@@ -225,25 +238,12 @@ std::string FindColocatedProfileDirectory() {
     return {};
 }
 
-std::optional<Wave32Profile> GetActiveWave32Profile() {
+RuntimePolicy GetRuntimePolicy() {
     ReadGuard guard(g_guard_lock);
-    if (g_runtime_mode != LayerRuntimeMode::kActiveProfile || g_audit_enabled) {
-        return std::nullopt;
-    }
-    return g_active_profile;
-}
-
-bool IsAuditModeEnabled() noexcept {
-    ReadGuard guard(g_guard_lock);
-    return g_runtime_mode == LayerRuntimeMode::kAuditReadOnlyPassthrough && g_audit_enabled;
-}
-
-bool IsAuditOrDumpEnabled() noexcept {
-    ReadGuard guard(g_guard_lock);
-    if (g_runtime_mode == LayerRuntimeMode::kDisabledPassthrough) {
-        return false;
-    }
-    return g_audit_enabled || g_dump_enabled;
+    const bool active = g_runtime_mode == LayerRuntimeMode::kActiveProfile && !g_audit_enabled;
+    const bool audit_or_dump = g_runtime_mode != LayerRuntimeMode::kDisabledPassthrough &&
+                               (g_audit_enabled || g_dump_enabled);
+    return {active ? g_active_profile : nullptr, g_runtime_mode, audit_or_dump};
 }
 
 std::string GetCachedProcessName() {
@@ -584,7 +584,8 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
         const std::vector<ProfileMatchRule> single_rule = {loaded.profile.match_rule};
         g_guard_decision = EvaluateProcessGuard(snap, single_rule);
         if (g_guard_decision.status == GuardStatus::kProfileMatched && loaded.profile.enabled) {
-            g_active_profile = ConvertLoadedProfileToWave32Profile(loaded.profile);
+            g_active_profile =
+                std::make_shared<Wave32Profile>(ConvertLoadedProfileToWave32Profile(loaded.profile));
             g_runtime_mode = LayerRuntimeMode::kActiveProfile;
             LogMessage("INFO",
                        "process=%s matched explicit TOML profile=%s (path=%s, backend=%s, "
@@ -611,7 +612,7 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
         g_guard_decision = GuardDecision{};
         g_guard_decision.status = GuardStatus::kProfileMatched;
         g_guard_decision.matched_profile_id = g_test_profile_override->profile_id;
-        g_active_profile = g_test_profile_override;
+        g_active_profile = std::make_shared<Wave32Profile>(*g_test_profile_override);
         g_runtime_mode = LayerRuntimeMode::kActiveProfile;
         return;
     }
@@ -646,14 +647,14 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
     if (g_guard_decision.status == GuardStatus::kProfileMatched) {
         for (const auto& p : profiles) {
             if (p.profile_id == g_guard_decision.matched_profile_id && p.enabled) {
-                g_active_profile = p;
+                g_active_profile = std::make_shared<Wave32Profile>(p);
                 g_runtime_mode = LayerRuntimeMode::kActiveProfile;
                 break;
             }
         }
     }
 
-    if (g_active_profile.has_value()) {
+    if (g_active_profile) {
         LogMessage("INFO",
                    "process=%s matched profile=%s (external=%d, report_subgroup_size_32=%d, "
                    "shader_overrides=%zu, target_entry=%s, loaded_modules=%zu)",
@@ -753,7 +754,8 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
 
     caps.effective_api_version = ComputeEffectiveApiVersion(app_ver, caps.phys_api_version);
 
-    // 2. Check physical device exposed extensions for VK_EXT_subgroup_size_control.
+    // 2. Check physical device extensions needed for capability queries.
+    bool has_driver_properties_ext = false;
     if (inst_table.EnumerateDeviceExtensionProperties) {
         uint32_t ext_count = 0;
         if (inst_table.EnumerateDeviceExtensionProperties(phys, nullptr, &ext_count, nullptr) ==
@@ -766,7 +768,9 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
                     if (std::strcmp(exts[i].extensionName,
                                     VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME) == 0) {
                         caps.has_subgroup_size_control_ext = true;
-                        break;
+                    } else if (std::strcmp(exts[i].extensionName,
+                                           VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME) == 0) {
+                        has_driver_properties_ext = true;
                     }
                 }
             }
@@ -789,6 +793,8 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
 
         VkPhysicalDeviceSubgroupSizeControlProperties ssc_props{};
         ssc_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
+        VkPhysicalDeviceDriverProperties driver_props{};
+        driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
 
         if (eff_ge_11) {
             p2.pNext = &sg_props;
@@ -799,7 +805,12 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
             p2.pNext = &ssc_props;
         }
 
+        if (caps.effective_api_version >= VK_API_VERSION_1_2 || has_driver_properties_ext) {
+            driver_props.pNext = p2.pNext;
+            p2.pNext = &driver_props;
+        }
         props2_fn(phys, &p2);
+        ReadVulkanDriverVersion(driver_props, caps);
         if (p2.properties.apiVersion != 0) {
             caps.phys_api_version = p2.properties.apiVersion;
             caps.effective_api_version = ComputeEffectiveApiVersion(app_ver, caps.phys_api_version);
@@ -837,13 +848,39 @@ PhysDevCaps ProbeAndCachePhysicalDeviceCaps(const InstanceDispatch& inst_table,
     return caps;
 }
 
-bool MarkPhysPromisedWave32(VkInstance inst, VkPhysicalDevice phys) noexcept {
+bool TryPromiseWave32(VkInstance inst, VkPhysicalDevice phys, bool& first_time) noexcept {
     const PhysDevKey key = MakePhysKey(inst, phys);
     WriteGuard guard(g_phys_state_lock);
     auto& rec = g_phys_records[key];
-    const bool first_time = !rec.promised_wave32;
+    if (rec.unpromised_device_created || rec.unpromised_creates_in_flight != 0) {
+        return false;
+    }
+    first_time = !rec.promised_wave32;
     rec.promised_wave32 = true;
-    return first_time;
+    return true;
+}
+
+bool BeginPhysicalDeviceCreate(VkInstance inst, VkPhysicalDevice phys) noexcept {
+    WriteGuard guard(g_phys_state_lock);
+    auto& rec = g_phys_records[MakePhysKey(inst, phys)];
+    if (rec.promised_wave32) {
+        return true;
+    }
+    ++rec.unpromised_creates_in_flight;
+    return false;
+}
+
+void FinishUnpromisedDeviceCreate(VkInstance inst, VkPhysicalDevice phys, bool had_promise,
+                                  bool created) noexcept {
+    WriteGuard guard(g_phys_state_lock);
+    auto& rec = g_phys_records.at(MakePhysKey(inst, phys));
+    if (!had_promise) {
+        --rec.unpromised_creates_in_flight;
+    }
+    if (created) {
+        rec.promised_wave32 = false;
+        rec.unpromised_device_created = true;
+    }
 }
 
 bool IsPhysPromisedWave32(VkInstance inst, VkPhysicalDevice phys) noexcept {
@@ -914,8 +951,8 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     if (!pProperties || !pProperties->pNext) {
         return;
     }
-    const auto profile = GetActiveWave32Profile();
-    if (!profile.has_value() || !profile->enabled || !profile->report_subgroup_size_32) {
+    const auto profile = GetRuntimePolicy().profile;
+    if (!profile || !profile->enabled || !profile->report_subgroup_size_32) {
         return;
     }
 
@@ -946,7 +983,9 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     }
 
     const PhysDevCaps caps = ProbeAndCachePhysicalDeviceCaps(table, physicalDevice);
-    if (!caps.wave32_eligible) {
+    bool first_time = false;
+    if (!caps.wave32_eligible || !IsDriverInProfileRange(*profile, caps) ||
+        !TryPromiseWave32(table.instance, physicalDevice, first_time)) {
         return;
     }
 
@@ -958,7 +997,7 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     }
 
     GetHitCounters().subgroup_size_spoof_hits.fetch_add(1, std::memory_order_relaxed);
-    if (MarkPhysPromisedWave32(table.instance, physicalDevice)) {
+    if (first_time) {
         LogMessage("INFO",
                    "phys_promised_wave32=true (instance=%p, phys=%p, profile=%s, real_sg=%u -> %u, "
                    "eff_api=%u.%u.%u, min=%u, max=%u, max_wg_sg=%u, has_ext=%d)",
@@ -1051,6 +1090,12 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateInstance(const VkInstanceCreateInfo* p
     table.GetPhysicalDeviceFormatProperties =
         reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
             next_gipa(inst, "vkGetPhysicalDeviceFormatProperties"));
+    const char* image_format_query = app_api_version >= VK_API_VERSION_1_1
+        ? "vkGetPhysicalDeviceImageFormatProperties2"
+        : "vkGetPhysicalDeviceImageFormatProperties2KHR";
+    table.GetPhysicalDeviceImageFormatProperties2 =
+        reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(
+            next_gipa(inst, image_format_query));
 
     {
         WriteGuard guard(g_dispatch_lock);
@@ -1086,6 +1131,14 @@ VKAPI_ATTR void VKAPI_CALL LayerDestroyInstance(VkInstance instance,
         if (it != g_instance_dispatch.end()) {
             next_destroy = it->second.DestroyInstance;
             g_instance_dispatch.erase(it);
+        }
+        for (auto dev = g_device_dispatch.begin(); dev != g_device_dispatch.end();) {
+            if (dev->second.instance == instance) {
+                g_shader_table.RemoveDevice(dev->second.device);
+                dev = g_device_dispatch.erase(dev);
+            } else {
+                ++dev;
+            }
         }
     }
 
@@ -1199,22 +1252,29 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
-    const auto profile = GetActiveWave32Profile();
-    const bool phys_promised =
-        have_inst && profile.has_value() && profile->enabled &&
-        IsPhysPromisedWave32(owning_instance, physicalDevice);
+    const bool had_phys_promise =
+        have_inst && BeginPhysicalDeviceCreate(owning_instance, physicalDevice);
+    const auto policy = GetRuntimePolicy();
+    const auto& profile = policy.profile;
+    bool phys_promised =
+        had_phys_promise && profile && profile->enabled;
 
     const VkDeviceCreateInfo* submitted_ci = pCreateInfo;
     DeviceCreateRewritePlan plan;
-    PhysDevCaps caps{};
+    const PhysDevCaps caps = have_inst && profile && profile->enabled
+        ? ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice) : PhysDevCaps{};
     bool used_wave32_plan = false;
 
     if (phys_promised) {
-        caps = ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice);
         plan = PrepareDeviceCreateInfoForWave32(pCreateInfo, caps, caps.effective_api_version);
 
-        if (plan.status != DeviceCreateRewriteStatus::kIdempotentNoCopy &&
-            plan.status != DeviceCreateRewriteStatus::kModified) {
+        if (plan.status == DeviceCreateRewriteStatus::kUnknownPrefix) {
+            phys_promised = false;
+            GetHitCounters().device_wave32_passthrough_hits.fetch_add(1, std::memory_order_relaxed);
+            LogMessage("WARN", "vkCreateDevice preserving unknown feature chain (phys=%p, reason=%s)",
+                       static_cast<void*>(physicalDevice), plan.detail_reason.c_str());
+        } else if (plan.status != DeviceCreateRewriteStatus::kIdempotentNoCopy &&
+                   plan.status != DeviceCreateRewriteStatus::kModified) {
             // Gate #2a §1.4.1 broken-promise contract:
             // NEVER silently passthrough a non-Wave32 device when phys_promised_wave32 == true!
             RecordBrokenPromiseDiagnostic("vkCreateDevice",
@@ -1222,15 +1282,16 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
                                           profile->profile_id.c_str(),
                                           plan.detail_reason.c_str());
             return VK_ERROR_INITIALIZATION_FAILED;
+        } else {
+            submitted_ci = &plan.modified_ci;
+            used_wave32_plan = true;
         }
-        submitted_ci = &plan.modified_ci;
-        used_wave32_plan = true;
-    } else if (have_inst && profile.has_value() && profile->enabled &&
+    } else if (have_inst && profile && profile->enabled &&
                !profile->report_subgroup_size_32) {
         // Non-promised opt-in profile (e.g., future SHA-256 override without spoof):
         // best-effort safe passthrough on conflict (NEVER triggers FATAL_PROMISE_BROKEN).
-        caps = ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice);
-        if (caps.subgroup_size_control && caps.compute_full_subgroups) {
+        if (IsDriverInProfileRange(*profile, caps) &&
+            caps.subgroup_size_control && caps.compute_full_subgroups) {
             plan = PrepareDeviceCreateInfoForWave32(pCreateInfo, caps, caps.effective_api_version);
             if (plan.status == DeviceCreateRewriteStatus::kIdempotentNoCopy ||
                 plan.status == DeviceCreateRewriteStatus::kModified) {
@@ -1246,7 +1307,11 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
     }
 
     const VkResult res = next_create_device(physicalDevice, submitted_ci, pAllocator, pDevice);
-    if (res != VK_SUCCESS || !pDevice || *pDevice == VK_NULL_HANDLE) {
+    const bool created = res == VK_SUCCESS && pDevice && *pDevice != VK_NULL_HANDLE;
+    if (have_inst && !phys_promised) {
+        FinishUnpromisedDeviceCreate(owning_instance, physicalDevice, had_phys_promise, created);
+    }
+    if (!created) {
         // Gate #2a §1.2 & §5.2: NEVER record device state on downstream failure (allows OpenRR
         // rr_pe_vkdevice.cpp first enhanced attempt failure + raw-info retry cleanly).
         LogMessage("WARN", "vkCreateDevice downstream returned VkResult=%d (phys=%p, promised=%d)",
@@ -1262,10 +1327,14 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
     VkDevice dev = *pDevice;
     DeviceDispatch dev_table{};
     dev_table.device = dev;
+    dev_table.instance = owning_instance;
+    dev_table.policy = policy;
     dev_table.physical_device = physicalDevice;
     dev_table.GetDeviceProcAddr = next_gdpa;
     dev_table.GetPhysicalDeviceFormatProperties =
         have_inst ? inst_table.GetPhysicalDeviceFormatProperties : nullptr;
+    dev_table.GetPhysicalDeviceImageFormatProperties2 =
+        have_inst ? inst_table.GetPhysicalDeviceImageFormatProperties2 : nullptr;
     dev_table.DestroyDevice =
         reinterpret_cast<PFN_vkDestroyDevice>(next_gdpa(dev, "vkDestroyDevice"));
     dev_table.CreateImage =
@@ -1409,10 +1478,11 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateImage(VkDevice device,
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
 
-    const auto profile = GetActiveWave32Profile();
-    if (profile.has_value() &&
+    const auto& profile = table.policy.profile;
+    if (profile &&
         ShouldAddMipgenColorAttachmentUsage(*profile, pCreateInfo,
                                             table.GetPhysicalDeviceFormatProperties,
+                                            table.GetPhysicalDeviceImageFormatProperties2,
                                             table.physical_device)) {
         VkImageCreateInfo modified = *pCreateInfo;
         modified.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -1471,8 +1541,8 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateShaderModule(VkDevice device,
 
     const VkResult res = table.CreateShaderModule(device, pCreateInfo, pAllocator, pShaderModule);
     const bool track_shaders = table.wave32.device_promised_wave32 ||
-                               GetActiveWave32Profile().has_value() ||
-                               IsAuditOrDumpEnabled() ||
+                               table.policy.profile ||
+                               table.policy.audit_or_dump ||
                                IsDiagTelemetryActive();
     if (track_shaders && res == VK_SUCCESS && pCreateInfo && pShaderModule &&
         *pShaderModule != VK_NULL_HANDLE) {
@@ -1606,12 +1676,13 @@ LayerCreateComputePipelines(VkDevice device,
                                             pCreateInfos, pAllocator, pPipelines);
     }
 
-    const auto profile = GetActiveWave32Profile();
-    const bool audit_or_dump = IsAuditOrDumpEnabled();
-    const bool audit_only = IsAuditModeEnabled();
+    const auto& profile = table.policy.profile;
+    const bool audit_or_dump = table.policy.audit_or_dump;
+    const bool audit_only = table.policy.mode == LayerRuntimeMode::kAuditReadOnlyPassthrough;
     const bool diag_active = IsDiagTelemetryActive();
     const bool run_wave32_planner =
-        !audit_only && profile.has_value() && profile->enabled &&
+        !audit_only && profile && profile->enabled &&
+        IsDriverInProfileRange(*profile, table.wave32.phys_caps) &&
         (table.wave32.device_promised_wave32 || !profile->shader_overrides.empty());
 
     if (!run_wave32_planner) {
@@ -1619,17 +1690,13 @@ LayerCreateComputePipelines(VkDevice device,
         // explicit-profile error, anti-cheat reject, and unmatched processes).
         const VkResult res = table.CreateComputePipelines(device, pipelineCache, createInfoCount,
                                                           pCreateInfos, pAllocator, pPipelines);
-        const bool pipelines_valid = (res == VK_SUCCESS || res == VK_PIPELINE_COMPILE_REQUIRED);
         const bool track_pipelines =
-            table.wave32.device_promised_wave32 || profile.has_value() || audit_or_dump ||
+            table.wave32.device_promised_wave32 || profile || audit_or_dump ||
             diag_active;
-        if (track_pipelines && (pipelines_valid || audit_or_dump)) {
-            std::vector<PipelineRecord> recs;
-            if (pipelines_valid) {
-                recs.reserve(createInfoCount);
-            }
+        if (track_pipelines) {
+            std::vector<PipelineRecord> recs(createInfoCount);
             for (uint32_t i = 0; i < createInfoCount; ++i) {
-                const VkPipeline out_pipe = pipelines_valid ? pPipelines[i] : VK_NULL_HANDLE;
+                const VkPipeline out_pipe = pPipelines[i];
                 if (audit_or_dump || diag_active) {
                     InspectAndAuditPassthroughComputeSlot(
                         device, pCreateInfos[i], out_pipe, res, i, createInfoCount,
@@ -1637,19 +1704,16 @@ LayerCreateComputePipelines(VkDevice device,
                         audit_only ? "audit" : "passthrough",
                         audit_only ? "audit_passthrough" : "passthrough");
                 }
-                if (pipelines_valid) {
-                    PipelineRecord pr;
+                if (out_pipe != VK_NULL_HANDLE) {
+                    auto& pr = recs[i];
                     pr.module_handle = static_cast<uint64_t>(
                         reinterpret_cast<uintptr_t>(pCreateInfos[i].stage.module));
                     if (pCreateInfos[i].stage.pName) {
                         pr.entry_point = pCreateInfos[i].stage.pName;
                     }
-                    recs.push_back(std::move(pr));
                 }
             }
-            if (pipelines_valid) {
-                g_shader_table.RecordComputePipelinesBatch(device, createInfoCount, pPipelines, recs);
-            }
+            g_shader_table.RecordComputePipelinesBatch(device, createInfoCount, pPipelines, recs);
         }
         if (diag_active) {
             MaybePeriodicFlushVkDiagSummary();
@@ -1693,14 +1757,9 @@ LayerCreateComputePipelines(VkDevice device,
         plan.any_modified ? plan.modified_infos.data() : pCreateInfos;
     const VkResult res = table.CreateComputePipelines(device, pipelineCache, createInfoCount,
                                                       submit_infos, pAllocator, pPipelines);
-    const bool pipelines_valid = (res == VK_SUCCESS || res == VK_PIPELINE_COMPILE_REQUIRED);
-
-    std::vector<PipelineRecord> recs;
-    if (pipelines_valid) {
-        recs.reserve(createInfoCount);
-    }
+    std::vector<PipelineRecord> recs(createInfoCount);
     for (uint32_t i = 0; i < createInfoCount; ++i) {
-        const VkPipeline out_pipe = pipelines_valid ? pPipelines[i] : VK_NULL_HANDLE;
+        const VkPipeline out_pipe = pPipelines[i];
         const auto& dec = plan.decisions[i];
 
         const char* action_str = "nontarget_passthrough";
@@ -1800,20 +1859,17 @@ LayerCreateComputePipelines(VkDevice device,
             WriteAuditJsonlRecord(arec);
         }
 
-        if (pipelines_valid) {
-            PipelineRecord pr;
+        if (out_pipe != VK_NULL_HANDLE) {
+            auto& pr = recs[i];
             pr.module_handle = static_cast<uint64_t>(
                 reinterpret_cast<uintptr_t>(pCreateInfos[i].stage.module));
             pr.entry_point = dec.entry_point;
             pr.sha256_hex = dec.sha256_hex;
             pr.wave32_rewritten = (dec.action == PipelineSlotAction::kRewrittenWave32);
             pr.caller_honored_wave32 = (dec.action == PipelineSlotAction::kCallerHonoredWave32);
-            recs.push_back(std::move(pr));
         }
     }
-    if (pipelines_valid) {
-        g_shader_table.RecordComputePipelinesBatch(device, createInfoCount, pPipelines, recs);
-    }
+    g_shader_table.RecordComputePipelinesBatch(device, createInfoCount, pPipelines, recs);
     if (diag_active) {
         MaybePeriodicFlushVkDiagSummary();
     }

@@ -329,7 +329,7 @@ PNextPrefixCopyStatus PNextPrefixCopy::Build(
     for (int i = 0; i <= last_target_index; ++i) {
         const size_t sz = LookupKnownStructSize(nodes[static_cast<size_t>(i)]->sType, extra_sizes);
         if (sz < sizeof(VkBaseOutStructure)) {
-            return PNextPrefixCopyStatus::kConflictSafePassthrough;
+            return PNextPrefixCopyStatus::kUnknownPrefix;
         }
         prefix_sizes.push_back(sz);
     }

@@ -73,14 +73,6 @@ using PFN_BuildRaytracingAS = void(STDMETHODCALLTYPE*)(
 using PFN_DispatchRays =
     void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList4*, const D3D12_DISPATCH_RAYS_DESC*);
 
-struct PatchedVtableRecord {
-    void** vtbl = nullptr;
-    size_t index = 0;
-    void* hook_fn = nullptr;
-    void* orig_fn = nullptr;
-};
-
-constexpr size_t kMaxPatchedSlots = 32;
 constexpr size_t kMaxJsonPrefixBytes = 2048;
 
 CRITICAL_SECTION g_state_cs;
@@ -93,12 +85,6 @@ std::atomic<bool> g_shutdown_started{false};
 std::atomic<bool> g_explicit_shutdown_done{false};
 std::atomic<bool> g_first_rt_signaled{false};
 std::atomic<bool> g_hooks_stopping{false};
-std::atomic<uint64_t> g_active_hook_calls{0};
-
-struct ScopedHookCall {
-    ScopedHookCall() noexcept { g_active_hook_calls.fetch_add(1, std::memory_order_acq_rel); }
-    ~ScopedHookCall() noexcept { g_active_hook_calls.fetch_sub(1, std::memory_order_acq_rel); }
-};
 
 rdna4::DiagConfig g_diag_config;
 std::string g_process_name;
@@ -114,6 +100,7 @@ bool g_hooks_installed = false;
 
 // Immutable-per-slot lock-free snapshot used during ExitProcess (DLL_PROCESS_DETACH lpvReserved != nullptr).
 wchar_t g_summary_path_w[32768]{};
+wchar_t g_exit_tmp_path_w[32768]{};
 char g_json_prefix_buf[2][kMaxJsonPrefixBytes]{};
 size_t g_json_prefix_len[2]{};
 std::atomic<int> g_json_prefix_active{-1};
@@ -138,8 +125,9 @@ std::atomic<void*> g_orig_create_state_obj[2]{};
 std::atomic<void*> g_orig_build_as[2]{};
 std::atomic<void*> g_orig_dispatch_rays[2]{};
 
-PatchedVtableRecord g_patched_slots[kMaxPatchedSlots]{};
-size_t g_patched_count = 0;
+bool IsProbeRecording() noexcept {
+    return !g_hooks_stopping.load(std::memory_order_acquire);
+}
 
 struct StackWriter {
     char* dst;
@@ -459,14 +447,18 @@ void FlushDx12SummaryLockFreeOnProcessDetach() noexcept {
     AppendSummaryCounterTail(w, hooks_installed, rt_tier, tlas, blas, dispatch, state_objs, rq_psos,
                              tlas_srvs);
 
-    HANDLE hf = CreateFileW(g_summary_path_w, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE hf = CreateFileW(g_exit_tmp_path_w, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hf == INVALID_HANDLE_VALUE) {
         return;
     }
     DWORD written = 0;
-    WriteFile(hf, out, static_cast<DWORD>(w.len), &written, nullptr);
+    const bool complete = WriteFile(hf, out, static_cast<DWORD>(w.len), &written, nullptr) &&
+                          written == w.len;
     CloseHandle(hf);
+    if (!complete || !MoveFileExW(g_exit_tmp_path_w, g_summary_path_w, MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(g_exit_tmp_path_w);
+    }
 }
 
 bool HasRayQueryInBytecode(const D3D12_SHADER_BYTECODE& bc) noexcept {
@@ -483,14 +475,13 @@ HRESULT STDMETHODCALLTYPE HookCreateGraphicsPipelineState(
     const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pDesc,
     REFIID riid,
     void** ppPipelineState) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreateGraphicsPipelineState>(
         g_orig_create_gfx_pso[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppPipelineState);
-    if (SUCCEEDED(hr) && pDesc) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc) {
         if (HasRayQueryInBytecode(pDesc->VS) || HasRayQueryInBytecode(pDesc->PS) ||
             HasRayQueryInBytecode(pDesc->DS) || HasRayQueryInBytecode(pDesc->HS) ||
             HasRayQueryInBytecode(pDesc->GS)) {
@@ -507,14 +498,13 @@ HRESULT STDMETHODCALLTYPE HookCreateComputePipelineState(
     const D3D12_COMPUTE_PIPELINE_STATE_DESC* pDesc,
     REFIID riid,
     void** ppPipelineState) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreateComputePipelineState>(
         g_orig_create_cs_pso[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppPipelineState);
-    if (SUCCEEDED(hr) && pDesc && HasRayQueryInBytecode(pDesc->CS)) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc && HasRayQueryInBytecode(pDesc->CS)) {
         g_rayquery_psos.fetch_add(1, std::memory_order_relaxed);
         SignalFirstRtActivity();
     }
@@ -526,8 +516,8 @@ void STDMETHODCALLTYPE HookCreateShaderResourceView(ID3D12Device* This,
                                                     ID3D12Resource* pResource,
                                                     const D3D12_SHADER_RESOURCE_VIEW_DESC* pDesc,
                                                     D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor) {
-    ScopedHookCall hook_guard;
-    if (pDesc && pDesc->ViewDimension == D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE) {
+    if (IsProbeRecording() && pDesc &&
+        pDesc->ViewDimension == D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE) {
         g_tlas_srvs.fetch_add(1, std::memory_order_relaxed);
         SignalFirstRtActivity();
     }
@@ -543,14 +533,14 @@ HRESULT STDMETHODCALLTYPE HookCreatePipelineState(ID3D12Device2* This,
                                                   const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc,
                                                   REFIID riid,
                                                   void** ppPipelineState) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreatePipelineState>(
         g_orig_create_pso_stream[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppPipelineState);
-    if (SUCCEEDED(hr) && pDesc && pDesc->pPipelineStateSubobjectStream && pDesc->SizeInBytes >= 8) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc &&
+        pDesc->pPipelineStateSubobjectStream && pDesc->SizeInBytes >= 8) {
         if (rdna4::ScanD3d12PipelineStateStreamForRayQuery(pDesc->pPipelineStateSubobjectStream,
                                                          pDesc->SizeInBytes)) {
             g_rayquery_psos.fetch_add(1, std::memory_order_relaxed);
@@ -565,14 +555,14 @@ HRESULT STDMETHODCALLTYPE HookCreateStateObject(ID3D12Device5* This,
                                                 const D3D12_STATE_OBJECT_DESC* pDesc,
                                                 REFIID riid,
                                                 void** ppStateObject) {
-    ScopedHookCall hook_guard;
     auto orig = reinterpret_cast<PFN_CreateStateObject>(
         g_orig_create_state_obj[Slot].load(std::memory_order_acquire));
     if (!orig) {
         return E_FAIL;
     }
     const HRESULT hr = orig(This, pDesc, riid, ppStateObject);
-    if (SUCCEEDED(hr) && pDesc && pDesc->Type == D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE) {
+    if (IsProbeRecording() && SUCCEEDED(hr) && pDesc &&
+        pDesc->Type == D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE) {
         g_rt_state_objects.fetch_add(1, std::memory_order_relaxed);
         SignalFirstRtActivity();
     }
@@ -585,8 +575,7 @@ void STDMETHODCALLTYPE HookBuildRaytracingAS(
     const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc,
     UINT NumPostbuildInfoDescs,
     const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pPostbuildInfoDescs) {
-    ScopedHookCall hook_guard;
-    if (pDesc) {
+    if (IsProbeRecording() && pDesc) {
         if (pDesc->Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL) {
             g_tlas_builds.fetch_add(1, std::memory_order_relaxed);
             SignalFirstRtActivity();
@@ -606,9 +595,10 @@ void STDMETHODCALLTYPE HookBuildRaytracingAS(
 template <size_t Slot>
 void STDMETHODCALLTYPE HookDispatchRays(ID3D12GraphicsCommandList4* This,
                                         const D3D12_DISPATCH_RAYS_DESC* pDesc) {
-    ScopedHookCall hook_guard;
-    g_dispatch_rays.fetch_add(1, std::memory_order_relaxed);
-    SignalFirstRtActivity();
+    if (IsProbeRecording()) {
+        g_dispatch_rays.fetch_add(1, std::memory_order_relaxed);
+        SignalFirstRtActivity();
+    }
     auto orig = reinterpret_cast<PFN_DispatchRays>(
         g_orig_dispatch_rays[Slot].load(std::memory_order_acquire));
     if (orig) {
@@ -616,7 +606,7 @@ void STDMETHODCALLTYPE HookDispatchRays(ID3D12GraphicsCommandList4* This,
     }
 }
 
-bool IsVtableWritableCheck(void** vtbl, size_t index) noexcept {
+DWORD WritableVtableProtection(void** vtbl, size_t index) noexcept {
     if (!vtbl) {
         return false;
     }
@@ -624,30 +614,36 @@ bool IsVtableWritableCheck(void** vtbl, size_t index) noexcept {
     if (VirtualQuery(&vtbl[index], &mbi, sizeof(mbi)) == 0) {
         return false;
     }
-    return mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0;
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        return 0;
+    }
+    constexpr DWORD executable = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                                 PAGE_EXECUTE_WRITECOPY;
+    return (mbi.Protect & executable) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
 }
 
-// Race-free atomic vtable slot patcher: checks capacity BEFORE patching and stores `orig_slot`
-// BEFORE publishing `hook_fn` into `vtbl[index]` via CAS loop.
+bool PinProbeModule() noexcept {
+    static const bool pinned = [] {
+        HMODULE module = nullptr;
+        return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                  reinterpret_cast<LPCWSTR>(&PinProbeModule), &module) != FALSE;
+    }();
+    return pinned;
+}
+
 bool PatchVtableSlotAtomic(void** vtbl,
                            size_t index,
                            void* hook_fn,
                            std::atomic<void*>& orig_slot) noexcept {
-    if (!vtbl || !hook_fn || !IsVtableWritableCheck(vtbl, index)) {
+    const DWORD protection = WritableVtableProtection(vtbl, index);
+    if (!protection || !hook_fn || !IsProbeRecording() || !PinProbeModule()) {
         return false;
     }
     if (vtbl[index] == hook_fn) {
         return true;
     }
-    EnterCriticalSection(&g_state_cs);
-    const bool has_capacity = (g_patched_count < kMaxPatchedSlots);
-    LeaveCriticalSection(&g_state_cs);
-    if (!has_capacity) {
-        return false;
-    }
-
     DWORD old_protect = 0;
-    if (!VirtualProtect(&vtbl[index], sizeof(void*), PAGE_READWRITE, &old_protect)) {
+    if (!VirtualProtect(&vtbl[index], sizeof(void*), protection, &old_protect)) {
         return false;
     }
 
@@ -657,16 +653,7 @@ bool PatchVtableSlotAtomic(void** vtbl,
         orig_slot.store(expected, std::memory_order_release);
         void* prev = InterlockedCompareExchangePointer(&vtbl[index], hook_fn, expected);
         if (prev == expected) {
-            EnterCriticalSection(&g_state_cs);
-            if (g_patched_count < kMaxPatchedSlots) {
-                g_patched_slots[g_patched_count++] =
-                    PatchedVtableRecord{vtbl, index, hook_fn, expected};
-                patched = true;
-            }
-            LeaveCriticalSection(&g_state_cs);
-            if (!patched) {
-                InterlockedCompareExchangePointer(&vtbl[index], expected, hook_fn);
-            }
+            patched = true;
             break;
         }
         expected = prev;
@@ -675,30 +662,6 @@ bool PatchVtableSlotAtomic(void** vtbl,
     DWORD dummy = 0;
     VirtualProtect(&vtbl[index], sizeof(void*), old_protect, &dummy);
     return patched || (vtbl[index] == hook_fn);
-}
-
-void RestoreAllPatchedVtables() noexcept {
-    if (!g_state_cs_initialized) {
-        return;
-    }
-    EnterCriticalSection(&g_state_cs);
-    for (size_t i = g_patched_count; i > 0; --i) {
-        const PatchedVtableRecord rec = g_patched_slots[i - 1];
-        if (!rec.vtbl || !rec.hook_fn || !rec.orig_fn) {
-            continue;
-        }
-        if (!IsVtableWritableCheck(rec.vtbl, rec.index)) {
-            continue;
-        }
-        DWORD old_protect = 0;
-        if (VirtualProtect(&rec.vtbl[rec.index], sizeof(void*), PAGE_READWRITE, &old_protect)) {
-            InterlockedCompareExchangePointer(&rec.vtbl[rec.index], rec.orig_fn, rec.hook_fn);
-            DWORD dummy = 0;
-            VirtualProtect(&rec.vtbl[rec.index], sizeof(void*), old_protect, &dummy);
-        }
-    }
-    g_patched_count = 0;
-    LeaveCriticalSection(&g_state_cs);
 }
 
 bool ContainsVoidPtr(void* const* arr, size_t count, void* val) noexcept {
@@ -710,13 +673,8 @@ bool ContainsVoidPtr(void* const* arr, size_t count, void* val) noexcept {
     return false;
 }
 
-bool TryInstallDx12Hooks() noexcept {
+bool TryInstallDx12Hooks(HMODULE d3d12_mod) noexcept {
     if (g_shutdown_started.load(std::memory_order_acquire)) {
-        return false;
-    }
-    HMODULE d3d12_mod = GetModuleHandleW(L"d3d12.dll");
-    HMODULE core_mod = GetModuleHandleW(L"D3D12Core.dll");
-    if (!d3d12_mod || !core_mod) {
         return false;
     }
 
@@ -969,62 +927,55 @@ bool TryInstallDx12Hooks() noexcept {
             g_orig_dispatch_rays[1]);
     }
 
-    if (g_shutdown_started.load(std::memory_order_acquire)) {
-        if (any_hook) {
-            RestoreAllPatchedVtables();
-        }
-        return false;
-    }
-
     EnterCriticalSection(&g_state_cs);
     g_hooks_installed = any_hook;
     LeaveCriticalSection(&g_state_cs);
     return any_hook;
 }
 
-DWORD WINAPI ProbeThreadMain(LPVOID param) {
-    HMODULE self_mod = reinterpret_cast<HMODULE>(param);
+void RunProbeWorker() {
+    const std::string proc_name = GetCurrentExecutableUtf8();
+    const rdna4::DiagConfig cfg = rdna4::LoadDiagConfig();
+    if (cfg.mode == rdna4::DiagMode::kOff || !rdna4::DoesDiagTargetMatch(cfg, proc_name) ||
+        cfg.output_dir.empty() || !IsProbeRecording()) {
+        return;
+    }
+    const std::string token = rdna4::SanitizeDiagFileToken(proc_name);
+    const std::string file_name =
+        "dx12_rt_summary_" + token + "_" + std::to_string(rdna4::GetCurrentPidPortable()) + ".json";
+    EnterCriticalSection(&g_state_cs);
+    g_diag_config = cfg;
+    g_process_name = proc_name;
+    g_summary_path = rdna4::JoinPathPortable(cfg.output_dir, file_name);
+    LeaveCriticalSection(&g_state_cs);
 
     // Prepare destination directory & lock-free termination path outside DllMain.
     rdna4::EnsureDirectoryRecursive(g_diag_config.output_dir);
     const std::wstring wsummary = rdna4::Utf8ToWidePortable(g_summary_path);
-    if (!wsummary.empty() && wsummary.size() < (sizeof(g_summary_path_w) / sizeof(wchar_t))) {
+    const std::wstring wtmp = wsummary + L".exit.tmp";
+    if (!wsummary.empty() && wtmp.size() < (sizeof(g_exit_tmp_path_w) / sizeof(wchar_t))) {
         std::memcpy(g_summary_path_w, wsummary.c_str(), (wsummary.size() + 1) * sizeof(wchar_t));
+        std::memcpy(g_exit_tmp_path_w, wtmp.c_str(), (wtmp.size() + 1) * sizeof(wchar_t));
         PublishTerminationPrefixSlot(0);
     }
 
-    // Wait with exponential backoff for d3d12.dll + D3D12Core.dll, then bound hook installation attempts.
     constexpr int kMaxHookAttempts = 10;
-    constexpr int kMaxModuleWaitMs = 60000;
-    int module_wait_elapsed_ms = 0;
-    DWORD module_poll_ms = 20;
     int hook_attempts = 0;
-    DWORD hook_backoff_ms = 20;
+    DWORD module_poll_ms = 20;
 
     while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
-        if (GetModuleHandleW(L"d3d12.dll") != nullptr &&
-            GetModuleHandleW(L"D3D12Core.dll") != nullptr) {
-            ++hook_attempts;
-            if (TryInstallDx12Hooks()) {
+        if (HMODULE d3d12_mod = GetModuleHandleW(L"d3d12.dll")) {
+            if (TryInstallDx12Hooks(d3d12_mod)) {
                 PublishTerminationPrefixSlot(1);
                 break;
             }
-            if (hook_attempts >= kMaxHookAttempts) {
+            if (++hook_attempts >= kMaxHookAttempts) {
                 break;
             }
-            if (WaitForSingleObject(g_stop_event, hook_backoff_ms) != WAIT_TIMEOUT) {
-                break;
-            }
-            hook_backoff_ms = (hook_backoff_ms < 500u) ? (hook_backoff_ms * 2u) : 1000u;
-            continue;
-        }
-        if (module_wait_elapsed_ms >= kMaxModuleWaitMs) {
-            break;
         }
         if (WaitForSingleObject(g_stop_event, module_poll_ms) != WAIT_TIMEOUT) {
             break;
         }
-        module_wait_elapsed_ms += static_cast<int>(module_poll_ms);
         module_poll_ms = (module_poll_ms < 500u) ? (module_poll_ms * 2u) : 1000u;
     }
 
@@ -1051,8 +1002,11 @@ DWORD WINAPI ProbeThreadMain(LPVOID param) {
             break;
         }
     }
+}
 
-    if (self_mod) {
+DWORD WINAPI ProbeThreadMain(LPVOID param) {
+    RunProbeWorker();
+    if (HMODULE self_mod = reinterpret_cast<HMODULE>(param)) {
         FreeLibraryAndExitThread(self_mod, 0);
     }
     return 0;
@@ -1085,10 +1039,6 @@ extern "C" __declspec(dllexport) void __cdecl RedRtDx12ProbeShutdown() noexcept 
         joined = (WaitForSingleObject(thread_to_join, 3000) == WAIT_OBJECT_0);
         CloseHandle(thread_to_join);
     }
-    RestoreAllPatchedVtables();
-    for (int i = 0; i < 500 && g_active_hook_calls.load(std::memory_order_acquire) > 0; ++i) {
-        Sleep(1);
-    }
     FlushDx12SummaryJson();
     if (joined) {
         g_explicit_shutdown_done.store(true, std::memory_order_release);
@@ -1099,23 +1049,8 @@ BOOL APIENTRY DllMain(HMODULE hinst, DWORD reason, LPVOID lpvReserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinst);
 
-        const std::string proc_name = GetCurrentExecutableUtf8();
-        const rdna4::DiagConfig cfg = rdna4::LoadDiagConfig();
-        if (cfg.mode == rdna4::DiagMode::kOff || !rdna4::DoesDiagTargetMatch(cfg, proc_name) ||
-            cfg.output_dir.empty()) {
-            return TRUE;
-        }
-
         InitializeCriticalSection(&g_state_cs);
         g_state_cs_initialized = true;
-        g_diag_config = cfg;
-        g_process_name = proc_name;
-
-        const std::string token = rdna4::SanitizeDiagFileToken(proc_name);
-        const std::string file_name =
-            "dx12_rt_summary_" + token + "_" + std::to_string(rdna4::GetCurrentPidPortable()) +
-            ".json";
-        g_summary_path = rdna4::JoinPathPortable(cfg.output_dir, file_name);
 
         g_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_dirty_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -1153,19 +1088,10 @@ BOOL APIENTRY DllMain(HMODULE hinst, DWORD reason, LPVOID lpvReserved) {
         if (lpvReserved == nullptr) {
             // Dynamic FreeLibrary: NEVER WaitForSingleObject on worker threads inside Loader Lock.
             // Clean shutdown uses RedRtDx12ProbeShutdown() prior to FreeLibrary; here we only
-            // close remaining handles and restore vtables if not already done.
-            if (!g_explicit_shutdown_done.load(std::memory_order_acquire)) {
-                if (g_state_cs_initialized) {
-                    EnterCriticalSection(&g_state_cs);
-                    HANDLE leftover_thread = g_worker_thread;
-                    g_worker_thread = nullptr;
-                    LeaveCriticalSection(&g_state_cs);
-                    if (leftover_thread) {
-                        CloseHandle(leftover_thread);
-                    }
-                }
-                RestoreAllPatchedVtables();
-                FlushDx12SummaryJson();
+            // close remaining handles if the worker has already exited.
+            if (g_worker_thread) {
+                CloseHandle(g_worker_thread);
+                g_worker_thread = nullptr;
             }
             if (g_dirty_event) {
                 CloseHandle(g_dirty_event);

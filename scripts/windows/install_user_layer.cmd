@@ -105,6 +105,11 @@ if exist "%SCRIPT_DIR%compat.json" (
 ) else if exist "%SCRIPT_DIR%..\..\manifests\compat.json" (
     copy /Y "%SCRIPT_DIR%..\..\manifests\compat.json" "%INSTALL_DIR%\compat.json" >nul
 )
+if exist "%SCRIPT_DIR%redrt_triage.py" (
+    copy /Y "%SCRIPT_DIR%redrt_triage.py" "%INSTALL_DIR%\redrt_triage.py" >nul
+) else if exist "%SCRIPT_DIR%..\redrt_triage.py" (
+    copy /Y "%SCRIPT_DIR%..\redrt_triage.py" "%INSTALL_DIR%\redrt_triage.py" >nul
+)
 
 set "COPIED_PROFILES=0"
 set "COPY_ERR=0"
