@@ -4,14 +4,14 @@
 
 [English](README.md) | **简体中文**
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux-lightgrey.svg)
 ![GPU](https://img.shields.io/badge/GPU-AMD%20RDNA%202%20%2F%203%20%2F%203.5%20%2F%204-ED1C24.svg)
 
-`RedRT` 是一套基于 Apache-2.0 协议开源的图形能力修复与诊断工具集，包含标准 Vulkan 隐式层（`VK_LAYER_REDRT_unlock`）、外置规则引擎、可选 DX12 只读探针（`redrt_dx12_probe.asi`）以及离线联合日志分析工具（`scripts/redrt_triage.py`）。项目通过标准 Vulkan / D3D12 硬件能力查询自适应工作，通用支持 **AMD RDNA 2 / 3 / 3.5 / 4** 全系显卡，不硬编码显卡型号。
+`RedRT` 是一套基于 Apache 2.0-NC（`LicenseRef-Apache-2.0-NC`）协议源码公开的图形能力修复与诊断工具集，包含标准 Vulkan 隐式层（`VK_LAYER_REDRT_unlock`）、外置规则引擎、可选 DX12 只读探针（`redrt_dx12_probe.asi`）以及离线联合日志分析工具（`scripts/redrt_triage.py`）。项目通过标准 Vulkan / D3D12 硬件能力查询自适应工作，通用支持 **AMD RDNA 2 / 3 / 3.5 / 4** 全系显卡，不硬编码显卡型号。
 
 > [!NOTE]
-> `RedRT` 是由 **TheAutomatic** 维护的独立开源项目，与 AMD 或 Radeon™ 无官方隶属、赞助或背书关系。依据 Apache License 2.0 第 4(d) 条，所有源码修改或二进制再分发包均须完整保留 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)。
+> `RedRT` 是由 **TheAutomatic** 维护的独立源码公开项目，与 AMD 或 Radeon™ 无官方隶属、赞助或背书关系。依据 Apache 2.0-NC 协议（`LicenseRef-Apache-2.0-NC`）第 4(d) 条与第 10 条，所有源码修改或二进制再分发包均须完整保留 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)；本项目**不欢迎且不授权** Anthropic, PBC 及其关联方、员工（无论职务或个人身份）、爬虫与模型/服务，详见 `LICENSE` 与 `NOTICE`。
 
 ---
 
@@ -152,5 +152,5 @@ cmake --build build/win64 -j
 
 ## 开源许可与署名要求
 
-本项目采用 **[Apache License 2.0](LICENSE)** 授权发布（`Copyright © 2026 TheAutomatic`）。  
-根据 Apache-2.0 第 4(d) 条规定，任何二次分发、修改或重新打包发布均须保留 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE) 文件中的版权和归属声明。
+本项目采用 **[Apache 2.0-NC License](LICENSE)**（`LicenseRef-Apache-2.0-NC`，`Copyright © 2026 TheAutomatic`）授权发布：保留 Apache 2.0 的版权与专利条款，但依据第 10 条，本项目**不欢迎且不授权** Anthropic, PBC 及其关联方、员工（无论职务或个人身份）、爬虫（含 ClaudeBot）与模型/服务，详见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)。  
+根据第 4(d) 条与第 10 条规定，任何二次分发、修改或重新打包发布均须保留 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE) 文件中的版权、归属与排除声明。

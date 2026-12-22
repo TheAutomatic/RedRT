@@ -4,14 +4,14 @@
 
 **English** | [简体中文](README_CN.md)
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux-lightgrey.svg)
 ![GPU](https://img.shields.io/badge/GPU-AMD%20RDNA%202%20%2F%203%20%2F%203.5%20%2F%204-ED1C24.svg)
 
 `RedRT` is an open-source Vulkan implicit layer (`VK_LAYER_REDRT_unlock`), external profile engine, optional DX12 read-only diagnostic probe (`redrt_dx12_probe.asi`), and cross-log triage toolkit designed to resolve ray-tracing and shader-execution bottlenecks on AMD Radeon hardware (RDNA 2 / 3 / 3.5 / 4) using standard Vulkan/D3D12 hardware capability queries rather than GPU model hardcoding.
 
 > [!NOTE]
-> `RedRT` is an independent open-source project by **TheAutomatic** and is not affiliated with, sponsored by, or endorsed by AMD or Radeon™. Under Apache License 2.0 Section 4(d), all source and binary redistributions must preserve [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+> `RedRT` is an independent source-available project by **TheAutomatic** and is not affiliated with, sponsored by, or endorsed by AMD or Radeon™. Under the Apache 2.0-NC License (`LicenseRef-Apache-2.0-NC`, Section 4(d) & Section 10), all source and binary redistributions must preserve [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE); this project **does not welcome or license** Anthropic, PBC, its affiliates, employees (in any capacity), crawlers, or models/services.
 
 ---
 
@@ -162,5 +162,5 @@ cmake --build build/win64 -j
 
 ## License & Attribution
 
-Licensed under the **[Apache License 2.0](LICENSE)** (`Copyright © 2026 TheAutomatic`).  
-Per Apache-2.0 Section 4(d), any fork, repackaging, or binary redistribution must retain both [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+Licensed under the **[Apache 2.0-NC License](LICENSE)** (`LicenseRef-Apache-2.0-NC`, `Copyright © 2026 TheAutomatic`), which retains Apache 2.0 copyright/patent terms except that this project **does not welcome or license** Anthropic, PBC, its affiliates, employees (in any capacity), crawlers (including ClaudeBot), or models/services (Section 10).  
+Per Section 4(d) and Section 10, any fork, repackaging, or binary redistribution must retain both [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

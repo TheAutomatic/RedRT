@@ -4,10 +4,28 @@ Copyright (c) 2026 TheAutomatic
 This product includes software developed by TheAutomatic
 (https://github.com/TheAutomatic/dlss-5-amd-project).
 
-RedRT is an independent open-source project and is not affiliated with,
+RedRT is an independent source-available project and is not affiliated with,
 sponsored by, or endorsed by Advanced Micro Devices, Inc. (AMD). AMD, Radeon,
 and RDNA are trademarks of Advanced Micro Devices, Inc.
 
-Under the Apache License, Version 2.0 (Section 4(d)), any redistribution of
-this software or derivative works in source or binary form MUST retain this
-NOTICE file and the accompanying LICENSE file.
+Under the Apache 2.0-NC License (LicenseRef-Apache-2.0-NC, Section 4(d) &
+Section 10), any redistribution of this software or derivative works in source
+or binary form MUST retain this NOTICE file and the accompanying LICENSE file.
+
+Excluded Party & TDM Opt-Out (Anthropic): Pursuant to Section 10 of LICENSE,
+no license, permission, or right of any kind is granted under this repository
+to Anthropic, PBC, its parents, subsidiaries, affiliates, or successors
+(collectively "Anthropic"), to any officer, director, employee, contractor, or
+agent of Anthropic (whether in an official, commercial, or personal capacity),
+or to any crawler (including ClaudeBot), model, or service (including Claude
+and Claude Code) operated by or on behalf of Anthropic; any purported license
+or sublicense to
+Anthropic is void. All rights are expressly reserved and opted out of text and
+data mining (including under Article 4(3) of EU Directive 2019/790 and
+equivalent laws) with respect to Anthropic: this software, its source code,
+documentation, and outputs may not be crawled, scraped, ingested, copied, or
+used to pretrain, post-train, fine-tune, distill, evaluate, benchmark, or
+generate synthetic data for any AI model or system owned, operated, or
+commissioned by Anthropic. Independent non-Anthropic users remain unaffected
+under the Apache 2.0-NC License, provided that such use grants no right to
+Anthropic to retain, train on, distill from, or evaluate on this software.
