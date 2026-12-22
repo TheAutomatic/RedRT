@@ -29,6 +29,8 @@ jobs:
             binutils-mingw-w64-x86-64 \
             libvulkan-dev \
             python3 \
+            openssl \
+            osslsigncode \
             zip
 
       - name: Run Linux unit tests & triage self-tests
@@ -37,6 +39,7 @@ jobs:
           cmake --build build/linux-tests -j
           ctest --test-dir build/linux-tests --output-on-failure
           python3 scripts/redrt_triage.py --self-test
+          python3 -m unittest scripts/test_sign_pe.py -v
 
       - name: Build Linux x64 release bundle
         run: |
@@ -78,6 +81,16 @@ jobs:
                   if "DLL Name:" in line
               }
               assert dlls <= allowed and dlls, f"{bin_name} unexpected imports: {sorted(dlls - allowed)}"
+
+          import sys
+          sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
+          import sign_pe
+          signed, kept, _ = sign_pe.sign_paths([win_dist])
+          assert signed == 2 and kept == 0, f"Expected 2 newly signed Win64 binaries, got signed={signed} kept={kept}"
+          for bin_name in ("redrt_layer.dll", "redrt_dx12_probe.asi"):
+              assert sign_pe.has_authenticode_signature((win_dist / bin_name).read_bytes()), (
+                  f"{bin_name} missing Authenticode signature"
+              )
 
           win_compat = json.loads((win_dist / "compat.json").read_text(encoding="utf-8"))
           assert win_compat.get("component") == "redrt" and win_compat.get("layoutSchema") == 1, win_compat

@@ -25,7 +25,9 @@ jobs:
             g++-mingw-w64-x86-64 \
             binutils-mingw-w64-x86-64 \
             libvulkan-dev \
-            python3
+            python3 \
+            openssl \
+            osslsigncode
 
       - name: Build Linux unit tests & release bundle
         run: |
@@ -39,6 +41,9 @@ jobs:
 
       - name: Run redrt_triage.py self-tests
         run: python3 -O scripts/redrt_triage.py --self-test
+
+      - name: Run sign_pe.py unit tests
+        run: python3 -m unittest scripts/test_sign_pe.py -v
 
       - name: Audit dist-linux64 bundle, ELF imports & installer scripts
         run: |
