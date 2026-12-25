@@ -1,12 +1,14 @@
-# RedRT
-
-**Ray Tracing & Wave32 Unlocker + Zero-Overhead RT Diagnostics for AMD Radeon GPUs**
-
-**English** | [简体中文](README_CN.md)
-
-[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux-lightgrey.svg)
-![GPU](https://img.shields.io/badge/GPU-AMD%20RDNA%202%20%2F%203%20%2F%203.5%20%2F%204-ED1C24.svg)
+<div align="center">
+  <img src="assets/branding/redrt-logo.png" alt="RedRT" width="128" />
+  <h1>RedRT</h1>
+  <p><strong>Ray Tracing &amp; Wave32 Unlocker + Zero-Overhead RT Diagnostics for AMD Radeon GPUs</strong></p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg" alt="License: Apache 2.0-NC" /></a>
+    <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux-lightgrey.svg" alt="Platform" />
+    <img src="https://img.shields.io/badge/GPU-AMD%20RDNA%202%20%2F%203%20%2F%203.5%20%2F%204-ED1C24.svg" alt="GPU" />
+  </p>
+  <p><strong>English</strong> · <a href="README_CN.md">简体中文</a></p>
+</div>
 
 `RedRT` is an open-source Vulkan implicit layer (`VK_LAYER_REDRT_unlock`), external profile engine, optional DX12 read-only diagnostic probe (`redrt_dx12_probe.asi`), and cross-log triage toolkit designed to resolve ray-tracing and shader-execution bottlenecks on AMD Radeon hardware (RDNA 2 / 3 / 3.5 / 4) using standard Vulkan/D3D12 hardware capability queries rather than GPU model hardcoding.
 

@@ -1,12 +1,14 @@
-# RedRT
-
-**面向 AMD Radeon 显卡的通用光追 / Wave32 解锁层与零开销运行态光追诊断工具**
-
-[English](README.md) | **简体中文**
-
-[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux-lightgrey.svg)
-![GPU](https://img.shields.io/badge/GPU-AMD%20RDNA%202%20%2F%203%20%2F%203.5%20%2F%204-ED1C24.svg)
+<div align="center">
+  <img src="assets/branding/redrt-logo.png" alt="RedRT" width="128" />
+  <h1>RedRT</h1>
+  <p><strong>面向 AMD Radeon 显卡的通用光追 / Wave32 解锁层与零开销运行态光追诊断工具</strong></p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg" alt="License: Apache 2.0-NC" /></a>
+    <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux-lightgrey.svg" alt="Platform" />
+    <img src="https://img.shields.io/badge/GPU-AMD%20RDNA%202%20%2F%203%20%2F%203.5%20%2F%204-ED1C24.svg" alt="GPU" />
+  </p>
+  <p><a href="README.md">English</a> · <strong>简体中文</strong></p>
+</div>
 
 `RedRT` 是一套基于 Apache 2.0-NC（`LicenseRef-Apache-2.0-NC`）协议源码公开的图形能力修复与诊断工具集，包含标准 Vulkan 隐式层（`VK_LAYER_REDRT_unlock`）、外置规则引擎、可选 DX12 只读探针（`redrt_dx12_probe.asi`）以及离线联合日志分析工具（`scripts/redrt_triage.py`）。项目通过标准 Vulkan / D3D12 硬件能力查询自适应工作，通用支持 **AMD RDNA 2 / 3 / 3.5 / 4** 全系显卡，不硬编码显卡型号。
 
