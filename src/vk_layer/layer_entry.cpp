@@ -39,7 +39,7 @@ namespace {
 
 constexpr const char* kLayerName = "VK_LAYER_REDRT_unlock";
 constexpr const char* kLayerDescription =
-    "RedRT - Ray Tracing & Wave32 Unlock Layer for AMD Radeon (v0.2.0)";
+    "RedRT - Ray Tracing & Wave32 Unlock Layer for AMD Radeon (v0.2.1)";
 constexpr uint32_t kLayerSpecVersion = VK_MAKE_API_VERSION(0, 1, 4, 341);
 constexpr uint32_t kLayerImplVersion = 2;
 constexpr size_t kMaxPropsPNextWalk = 256;
@@ -669,7 +669,7 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
         g_runtime_mode = LayerRuntimeMode::kDefaultPassthrough;
         if (first_eval) {
             LogMessage("INFO",
-                       "process=%s initialized (Phase 2 v0.2.0 default safe passthrough, loaded_modules=%zu)",
+                       "process=%s initialized (Phase 2 v0.2.1 default safe passthrough, loaded_modules=%zu)",
                        g_process_name_cached.c_str(),
                        snap.loaded_modules.size());
         }

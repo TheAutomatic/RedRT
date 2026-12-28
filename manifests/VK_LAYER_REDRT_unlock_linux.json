@@ -6,7 +6,7 @@
         "library_path": "./redrt_layer.so",
         "api_version": "1.4.341",
         "implementation_version": "2",
-        "description": "RedRT - Ray Tracing & Wave32 Unlock Layer for AMD Radeon (v0.2.0)",
+        "description": "RedRT - Ray Tracing & Wave32 Unlock Layer for AMD Radeon (v0.2.1)",
         "functions": {
             "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion"
         }
