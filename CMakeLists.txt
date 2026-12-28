@@ -124,6 +124,7 @@ if(RDNA4_BUILD_LAYER)
             -static-libgcc
             -static-libstdc++
             -Wl,-Bsymbolic
+            -Wl,-z,nodelete
             -Wl,--exclude-libs,ALL
             "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/vk_layer/redrt_layer_linux.map"
         )
