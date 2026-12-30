@@ -163,10 +163,15 @@ struct P2MockHandle {
 struct P2MockIcd {
     P2MockHandle inst_obj{nullptr, 1};
     P2MockHandle phys_obj{nullptr, 10};
+    P2MockHandle phys_obj2{nullptr, 11};
     P2MockHandle dev_obj{nullptr, 100};
+    P2MockHandle dev_obj2{nullptr, 101};
 
     VkDriverId driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;
     std::string driver_info = "26.10.0";
+    bool use_phys2_driver = false;
+    VkDriverId phys2_driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;
+    std::string phys2_driver_info = "26.10.0";
     bool last_dev_enabled_ssc = false;
     bool last_dev_enabled_full = false;
     bool last_dev_modified_pnext = false;
@@ -185,10 +190,13 @@ struct P2MockIcd {
         *this = P2MockIcd{};
         inst_obj = P2MockHandle{this, 1};
         phys_obj = P2MockHandle{this, 10};
+        phys_obj2 = P2MockHandle{this, 11};
         dev_obj = P2MockHandle{&dev_obj.id, 100};
+        dev_obj2 = P2MockHandle{&dev_obj2.id, 101};
     }
 
     VkPhysicalDevice Phys() { return reinterpret_cast<VkPhysicalDevice>(&phys_obj); }
+    VkPhysicalDevice Phys2() { return reinterpret_cast<VkPhysicalDevice>(&phys_obj2); }
 };
 
 P2MockIcd g_p2;
@@ -208,10 +216,13 @@ VKAPI_ATTR void VKAPI_CALL P2GetPhysProps(VkPhysicalDevice, VkPhysicalDeviceProp
     pProps->vendorID = 0x1002u;
 }
 
-VKAPI_ATTR void VKAPI_CALL P2GetPhysProps2(VkPhysicalDevice, VkPhysicalDeviceProperties2* pProps) {
+VKAPI_ATTR void VKAPI_CALL P2GetPhysProps2(VkPhysicalDevice phys, VkPhysicalDeviceProperties2* pProps) {
     pProps->properties = VkPhysicalDeviceProperties{};
     pProps->properties.apiVersion = VK_API_VERSION_1_3;
     pProps->properties.vendorID = 0x1002u;
+    const bool is_phys2 = g_p2.use_phys2_driver && (phys == g_p2.Phys2());
+    const VkDriverId drv_id = is_phys2 ? g_p2.phys2_driver_id : g_p2.driver_id;
+    const std::string& drv_info = is_phys2 ? g_p2.phys2_driver_info : g_p2.driver_info;
 
     auto* cur = static_cast<VkBaseOutStructure*>(pProps->pNext);
     while (cur) {
@@ -233,13 +244,13 @@ VKAPI_ATTR void VKAPI_CALL P2GetPhysProps2(VkPhysicalDevice, VkPhysicalDevicePro
             ssc->requiredSubgroupSizeStages = VK_SHADER_STAGE_COMPUTE_BIT;
         } else if (cur->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             auto* dp = reinterpret_cast<VkPhysicalDeviceDriverProperties*>(cur);
-            dp->driverID = g_p2.driver_id;
+            dp->driverID = drv_id;
             const size_t copy_len =
-                g_p2.driver_info.size() < sizeof(dp->driverInfo) - 1
-                    ? g_p2.driver_info.size()
+                drv_info.size() < sizeof(dp->driverInfo) - 1
+                    ? drv_info.size()
                     : sizeof(dp->driverInfo) - 1;
             std::memset(dp->driverInfo, 0, sizeof(dp->driverInfo));
-            std::memcpy(dp->driverInfo, g_p2.driver_info.data(), copy_len);
+            std::memcpy(dp->driverInfo, drv_info.data(), copy_len);
         }
         cur = cur->pNext;
     }
@@ -278,7 +289,7 @@ VKAPI_ATTR VkResult VKAPI_CALL P2EnumDevExts(VkPhysicalDevice,
     return VK_SUCCESS;
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL P2CreateDevice(VkPhysicalDevice,
+VKAPI_ATTR VkResult VKAPI_CALL P2CreateDevice(VkPhysicalDevice phys,
                                               const VkDeviceCreateInfo* pCreateInfo,
                                               const VkAllocationCallbacks*,
                                               VkDevice* pDevice) {
@@ -303,7 +314,7 @@ VKAPI_ATTR VkResult VKAPI_CALL P2CreateDevice(VkPhysicalDevice,
         cur = cur->pNext;
     }
 
-    *pDevice = reinterpret_cast<VkDevice>(&g_p2.dev_obj);
+    *pDevice = reinterpret_cast<VkDevice>(phys == g_p2.Phys2() ? &g_p2.dev_obj2 : &g_p2.dev_obj);
     return VK_SUCCESS;
 }
 
@@ -502,7 +513,7 @@ VkInstance CreateP2Instance(uint32_t app_api_version = VK_API_VERSION_1_3,
     return inst;
 }
 
-VkDevice CreateP2Device(VkInstance inst) {
+VkDevice CreateP2DeviceForPhys(VkInstance inst, VkPhysicalDevice phys) {
     auto create_dev =
         reinterpret_cast<PFN_vkCreateDevice>(vkGetInstanceProcAddr(inst, "vkCreateDevice"));
     EXPECT_TRUE(create_dev != nullptr);
@@ -519,8 +530,12 @@ VkDevice CreateP2Device(VkInstance inst) {
     dci.pNext = &dlci;
 
     VkDevice dev = VK_NULL_HANDLE;
-    EXPECT_EQ(create_dev(g_p2.Phys(), &dci, nullptr, &dev), VK_SUCCESS);
+    EXPECT_EQ(create_dev(phys, &dci, nullptr, &dev), VK_SUCCESS);
     return dev;
+}
+
+VkDevice CreateP2Device(VkInstance inst) {
+    return CreateP2DeviceForPhys(inst, g_p2.Phys());
 }
 
 VkShaderModule UploadP2Spv(VkDevice dev, const std::vector<uint32_t>& words) {
@@ -1633,7 +1648,79 @@ RDNA4_TEST(Phase2_DriverAwareProfileSelectionPicksRadvOrAdrenalin) {
         EXPECT_FALSE(g_p2.last_dev_enabled_ssc);
         EXPECT_FALSE(g_p2.last_dev_enabled_full);
         EXPECT_FALSE(QueryPhysPromisedWave32ForTests(inst, g_p2.Phys()));
+        EXPECT_EQ(QueryActiveProfileIdForTests(), std::string());
+        EXPECT_EQ(QueryPhysResolvedProfileIdForTests(inst, g_p2.Phys()), std::string());
     }
+
+    ResetLayerStateForTests();
+}
+
+RDNA4_TEST(Phase2_DriverAwareProfileSelectionIsolatedPerPhysicalDevice) {
+    auto query_subgroup_size = [](VkInstance inst, VkPhysicalDevice phys) -> uint32_t {
+        auto get_props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties2"));
+        EXPECT_TRUE(get_props2 != nullptr);
+        VkPhysicalDeviceSubgroupProperties sg{};
+        sg.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+        VkPhysicalDeviceProperties2 p2{};
+        p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        p2.pNext = &sg;
+        get_props2(phys, &p2);
+        return sg.subgroupSize;
+    };
+
+    ResetLayerStateForTests();
+    g_p2.Init();
+    g_p2.driver_id = VK_DRIVER_ID_MESA_RADV;
+    g_p2.driver_info = "Mesa 26.3.2-arch1.1";
+    g_p2.use_phys2_driver = true;
+    g_p2.phys2_driver_id = VK_DRIVER_ID_MESA_RADV;
+    g_p2.phys2_driver_info = "Mesa 26.3.3-arch3.1";
+
+    ProcessSnapshot snap;
+    snap.process_name = "custom_remix_game.exe";
+    snap.vk_engine_name = "DXVK_Remix";
+    ModuleInfo d3d9;
+    d3d9.name = "d3d9.dll";
+    d3d9.path = "C:\\game\\d3d9.dll";
+    snap.loaded_modules.push_back(std::move(d3d9));
+
+    SetProcessSnapshotOverrideForTests(snap);
+    SetEnvOverrideForTests("REDRT_PROFILE_DIR", std::string(RDNA4_SOURCE_DIR) + "/profiles");
+    VkInstance inst = CreateP2Instance(VK_API_VERSION_1_3, "DXVK_Remix");
+    EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kActiveProfile);
+
+    // Physical device 1 (Mesa 26.3.2) stays passthrough and must not disable device 2.
+    EXPECT_EQ(query_subgroup_size(inst, g_p2.Phys()), 64u);
+    EXPECT_FALSE(QueryPhysPromisedWave32ForTests(inst, g_p2.Phys()));
+    EXPECT_EQ(QueryPhysResolvedProfileIdForTests(inst, g_p2.Phys()), std::string());
+    EXPECT_EQ(QueryActiveProfileIdForTests(), std::string());
+
+    // Physical device 2 (Mesa 26.3.3) resolves the RADV profile independently and unlocks Wave32.
+    EXPECT_EQ(query_subgroup_size(inst, g_p2.Phys2()), 32u);
+    EXPECT_TRUE(QueryPhysPromisedWave32ForTests(inst, g_p2.Phys2()));
+    EXPECT_EQ(QueryPhysResolvedProfileIdForTests(inst, g_p2.Phys2()),
+              std::string("rtx-remix-universal-wave32-sparse-radv"));
+    EXPECT_EQ(QueryActiveProfileIdForTests(),
+              std::string("rtx-remix-universal-wave32-sparse-radv"));
+
+    // Create device 1 (passthrough) and device 2 (Wave32) cleanly.
+    VkDevice dev1 = CreateP2DeviceForPhys(inst, g_p2.Phys());
+    EXPECT_NE(dev1, VK_NULL_HANDLE);
+    EXPECT_FALSE(g_p2.last_dev_enabled_ssc);
+    EXPECT_FALSE(g_p2.last_dev_enabled_full);
+    EXPECT_FALSE(QueryDevicePromisedWave32ForTests(dev1));
+
+    VkDevice dev2 = CreateP2DeviceForPhys(inst, g_p2.Phys2());
+    EXPECT_NE(dev2, VK_NULL_HANDLE);
+    EXPECT_TRUE(g_p2.last_dev_enabled_ssc);
+    EXPECT_TRUE(g_p2.last_dev_enabled_full);
+    EXPECT_TRUE(QueryDevicePromisedWave32ForTests(dev2));
+
+    // Per-physical-device records remain isolated after both creations.
+    EXPECT_EQ(QueryPhysResolvedProfileIdForTests(inst, g_p2.Phys()), std::string());
+    EXPECT_EQ(QueryPhysResolvedProfileIdForTests(inst, g_p2.Phys2()),
+              std::string("rtx-remix-universal-wave32-sparse-radv"));
 
     ResetLayerStateForTests();
 }

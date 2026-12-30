@@ -118,6 +118,8 @@ struct PhysDevKeyHash {
 struct PhysDevRecord {
     bool caps_probed = false;
     PhysDevCaps caps;
+    bool profile_resolved = false;
+    std::shared_ptr<const Wave32Profile> resolved_profile;
     bool promised_wave32 = false;
     size_t unpromised_creates_in_flight = 0;
     bool unpromised_device_created = false;
@@ -144,6 +146,8 @@ std::string g_vk_app_name;
 GuardDecision g_guard_decision;
 std::shared_ptr<const Wave32Profile> g_active_profile;
 std::vector<std::shared_ptr<const Wave32Profile>> g_matched_profiles;
+bool g_has_resolved_profile = false;
+std::shared_ptr<const Wave32Profile> g_last_resolved_profile;
 std::optional<Wave32Profile> g_test_profile_override;
 std::optional<ProcessSnapshot> g_test_snapshot_override;
 
@@ -248,10 +252,12 @@ RuntimePolicy GetRuntimePolicy() {
 }
 
 // Selects the first matched profile whose driver_family/version range accepts the probed
-// device. This lets Adrenalin and Mesa RADV profiles coexist for the same Remix identity.
-std::shared_ptr<const Wave32Profile> ResolveDriverCompatibleProfile(const PhysDevCaps& caps) {
+// device. This lets Adrenalin and Mesa RADV profiles coexist for the same Remix identity,
+// while recording the resolved profile per physical device without disabling other GPUs.
+std::shared_ptr<const Wave32Profile> ResolveDriverCompatibleProfile(VkInstance instance,
+                                                                    VkPhysicalDevice phys,
+                                                                    const PhysDevCaps& caps) {
     std::shared_ptr<const Wave32Profile> chosen;
-    bool changed = false;
     {
         WriteGuard guard(g_guard_lock);
         if (!g_matched_profiles.empty()) {
@@ -264,16 +270,25 @@ std::shared_ptr<const Wave32Profile> ResolveDriverCompatibleProfile(const PhysDe
         } else if (g_active_profile && IsDriverInProfileRange(*g_active_profile, caps)) {
             chosen = g_active_profile;
         }
-        if (chosen && g_active_profile != chosen) {
-            g_active_profile = chosen;
-            changed = true;
-        }
+        g_has_resolved_profile = true;
+        g_last_resolved_profile = chosen;
     }
-    if (changed) {
+    bool changed = false;
+    {
+        WriteGuard guard(g_phys_state_lock);
+        PhysDevRecord& rec = g_phys_records[PhysDevKey{
+            reinterpret_cast<uintptr_t>(instance),
+            reinterpret_cast<uintptr_t>(phys),
+        }];
+        changed = !rec.profile_resolved || rec.resolved_profile != chosen;
+        rec.profile_resolved = true;
+        rec.resolved_profile = chosen;
+    }
+    if (changed && chosen) {
         LogMessage("INFO",
-                   "selected driver-compatible profile=%s (driver_id=%d, family=%s)",
-                   chosen->profile_id.c_str(), static_cast<int>(caps.driver_id),
-                   chosen->driver_family.c_str());
+                   "selected driver-compatible profile=%s (phys=%p, driver_id=%d, family=%s)",
+                   chosen->profile_id.c_str(), static_cast<void*>(phys),
+                   static_cast<int>(caps.driver_id), chosen->driver_family.c_str());
     }
     return chosen;
 }
@@ -534,6 +549,8 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
     g_guard_evaluated = true;
     g_active_profile.reset();
     g_matched_profiles.clear();
+    g_has_resolved_profile = false;
+    g_last_resolved_profile.reset();
     g_audit_enabled = false;
     g_dump_enabled = false;
     g_explicit_profile_env_was_set = false;
@@ -696,10 +713,11 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
 
     if (g_active_profile) {
         LogMessage("INFO",
-                   "process=%s matched profile=%s (external=%d, report_subgroup_size_32=%d, "
+                   "process=%s matched profile=%s (candidates=%zu, external=%d, report_subgroup_size_32=%d, "
                    "shader_overrides=%zu, target_entry=%s, loaded_modules=%zu)",
                    g_process_name_cached.c_str(),
                    g_active_profile->profile_id.c_str(),
+                   g_matched_profiles.size(),
                    g_active_profile->is_external_toml ? 1 : 0,
                    g_active_profile->report_subgroup_size_32 ? 1 : 0,
                    g_active_profile->shader_overrides.size(),
@@ -1026,7 +1044,7 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     if (!caps.wave32_eligible) {
         return;
     }
-    const auto profile = ResolveDriverCompatibleProfile(caps);
+    const auto profile = ResolveDriverCompatibleProfile(table.instance, physicalDevice, caps);
     if (!profile || !profile->enabled || !profile->report_subgroup_size_32) {
         return;
     }
@@ -1306,7 +1324,7 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
     const PhysDevCaps caps = have_inst && policy.profile && policy.profile->enabled
         ? ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice) : PhysDevCaps{};
     if (have_inst && policy.profile && policy.profile->enabled) {
-        policy.profile = ResolveDriverCompatibleProfile(caps);
+        policy.profile = ResolveDriverCompatibleProfile(owning_instance, physicalDevice, caps);
     }
     const auto& profile = policy.profile;
     bool phys_promised =
@@ -2128,6 +2146,8 @@ void ResetLayerStateForTests() noexcept {
         g_guard_decision = GuardDecision{};
         g_active_profile.reset();
         g_matched_profiles.clear();
+        g_has_resolved_profile = false;
+        g_last_resolved_profile.reset();
         g_test_profile_override.reset();
         g_test_snapshot_override.reset();
         g_diag_config = DiagConfig{};
@@ -2158,6 +2178,8 @@ void SetTestProfileOverrideForTests(std::optional<Wave32Profile> profile) {
     g_guard_decision = GuardDecision{};
     g_active_profile.reset();
     g_matched_profiles.clear();
+    g_has_resolved_profile = false;
+    g_last_resolved_profile.reset();
 }
 
 void SetProcessSnapshotOverrideForTests(std::optional<ProcessSnapshot> snapshot) {
@@ -2169,6 +2191,8 @@ void SetProcessSnapshotOverrideForTests(std::optional<ProcessSnapshot> snapshot)
     g_guard_decision = GuardDecision{};
     g_active_profile.reset();
     g_matched_profiles.clear();
+    g_has_resolved_profile = false;
+    g_last_resolved_profile.reset();
 }
 
 LayerRuntimeMode QueryRuntimeModeForTests() noexcept {
@@ -2191,7 +2215,22 @@ std::string QueryColocatedProfileDirectoryForTests() {
 
 std::string QueryActiveProfileIdForTests() noexcept {
     ReadGuard guard(g_guard_lock);
+    if (g_has_resolved_profile) {
+        return g_last_resolved_profile ? g_last_resolved_profile->profile_id : std::string();
+    }
     return g_active_profile ? g_active_profile->profile_id : std::string();
+}
+
+std::string QueryPhysResolvedProfileIdForTests(VkInstance instance, VkPhysicalDevice phys) noexcept {
+    ReadGuard guard(g_phys_state_lock);
+    const auto it = g_phys_records.find(PhysDevKey{
+        reinterpret_cast<uintptr_t>(instance),
+        reinterpret_cast<uintptr_t>(phys),
+    });
+    if (it == g_phys_records.end() || !it->second.profile_resolved || !it->second.resolved_profile) {
+        return {};
+    }
+    return it->second.resolved_profile->profile_id;
 }
 
 size_t QueryTrackedModuleCountForTests() noexcept {

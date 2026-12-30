@@ -313,3 +313,59 @@ RDNA4_TEST(ProcessGuard_LinuxPeFingerprintExtractionForD3d9) {
     std::remove(d3d9_path.c_str());
     std::filesystem::remove_all("/tmp/rdna4_test_pe");
 }
+
+RDNA4_TEST(ProcessGuard_LinuxPeMalformedOffsetsRejectedSafely) {
+    auto put_le16 = [](std::vector<uint8_t>& buf, size_t off, uint16_t v) {
+        buf[off] = static_cast<uint8_t>(v & 0xFF);
+        buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+    };
+    auto put_le32 = [](std::vector<uint8_t>& buf, size_t off, uint32_t v) {
+        buf[off] = static_cast<uint8_t>(v & 0xFF);
+        buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+        buf[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+        buf[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+    };
+
+    const std::string path = "/tmp/rdna4_test_malformed_pe.dll";
+
+    // Case 1: oversized .rsrc raw_ptr (0xFFFFFFFFu) with no marker strings in file head.
+    {
+        std::vector<uint8_t> pe(0x200, 0);
+        pe[0] = 'M';
+        pe[1] = 'Z';
+        put_le32(pe, 0x3C, 0x40);
+        std::memcpy(pe.data() + 0x40, "PE\0\0", 4);
+        put_le16(pe, 0x46, 1);  // NumberOfSections
+        put_le16(pe, 0x54, 0);  // SizeOfOptionalHeader
+        std::memcpy(pe.data() + 0x58, ".rsrc", 5);
+        put_le32(pe, 0x58 + 16, 0x40u);        // raw_size
+        put_le32(pe, 0x58 + 20, 0xFFFFFFFFu);  // raw_ptr beyond file/INT32_MAX
+        {
+            std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+            EXPECT_TRUE(static_cast<bool>(ofs));
+            ofs.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
+        }
+        const std::string strings = QueryPeFingerprintStringsPortable(path);
+        EXPECT_TRUE(strings.find("DXVK_Remix") == std::string::npos);
+    }
+
+    // Case 2: huge SizeOfOptionalHeader pushing section_table past EOF.
+    {
+        std::vector<uint8_t> pe(0x100, 0);
+        pe[0] = 'M';
+        pe[1] = 'Z';
+        put_le32(pe, 0x3C, 0x40);
+        std::memcpy(pe.data() + 0x40, "PE\0\0", 4);
+        put_le16(pe, 0x46, 1);       // NumberOfSections
+        put_le16(pe, 0x54, 0xFFFF);  // SizeOfOptionalHeader
+        {
+            std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+            EXPECT_TRUE(static_cast<bool>(ofs));
+            ofs.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
+        }
+        const std::string strings = QueryPeFingerprintStringsPortable(path);
+        EXPECT_TRUE(strings.find("DXVK_Remix") == std::string::npos);
+    }
+
+    std::remove(path.c_str());
+}
