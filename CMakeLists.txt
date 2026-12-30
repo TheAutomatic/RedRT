@@ -158,6 +158,9 @@ if(RDNA4_BUILD_LAYER)
                 "${CMAKE_CURRENT_SOURCE_DIR}/profiles/rtx-remix-universal.toml"
                 "${_dist_dir}/profiles/rtx-remix-universal.toml"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/profiles/rtx-remix-universal-radv.toml"
+                "${_dist_dir}/profiles/rtx-remix-universal-radv.toml"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/windows/install_user_layer.cmd"
                 "${_dist_dir}/install_user_layer.cmd"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -194,6 +197,9 @@ if(RDNA4_BUILD_LAYER)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/profiles/rtx-remix-universal.toml"
                 "${_dist_dir}/profiles/rtx-remix-universal.toml"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/profiles/rtx-remix-universal-radv.toml"
+                "${_dist_dir}/profiles/rtx-remix-universal-radv.toml"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/linux/install_user_layer.sh"
                 "${_dist_dir}/install_user_layer.sh"

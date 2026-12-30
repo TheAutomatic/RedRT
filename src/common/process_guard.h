@@ -51,13 +51,26 @@ std::string NormalizeBasename(const std::string& path);
 std::string ResolveLinuxProcessName(const std::string& exe_path,
                                     const std::string& raw_cmdline);
 
+#if !defined(_WIN32)
+// Parses Linux /proc/self/maps text into deduplicated ModuleInfo entries (bounded).
+// d3d9.dll entries additionally get bounded benchmark-free fingerprint strings from
+// the PE .rsrc section, matching the Windows CreateToolhelp32Snapshot path.
+void PopulateModulesFromLinuxProcMaps(const std::string& maps_text,
+                                      std::vector<ModuleInfo>& out);
+
+// Best-effort bounded string extraction from a PE image's .rsrc section (for
+// dxvk-remix d3d9.dll fingerprint matching under Wine/Proton).
+std::string QueryPeFingerprintStringsPortable(const std::string& path);
+#endif
+
 // Evaluates profile match rules against the current process / Vulkan instance snapshot.
 GuardDecision EvaluateProcessGuard(const ProcessSnapshot& snapshot,
                                    const std::vector<ProfileMatchRule>& rules);
 
 // Captures a live snapshot of the current process (Windows implementation inspects
-// current exe and loaded modules + d3d9 PE StringFileInfo; POSIX inspects /proc/self/exe
-// and resolves Wine/Proton .exe via /proc/self/cmdline).
+// current exe and loaded modules + d3d9 PE StringFileInfo; POSIX inspects /proc/self/exe,
+// resolves Wine/Proton .exe via /proc/self/cmdline and scans /proc/self/maps for loaded
+// modules such as d3d9.dll / remixbridge.dll).
 ProcessSnapshot CaptureCurrentProcessSnapshot();
 
 }  // namespace rdna4

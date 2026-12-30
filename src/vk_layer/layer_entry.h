@@ -75,6 +75,7 @@ LayerRuntimeMode QueryRuntimeModeForTests() noexcept;
 bool QueryPhysPromisedWave32ForTests(VkInstance instance, VkPhysicalDevice phys) noexcept;
 bool QueryDevicePromisedWave32ForTests(VkDevice device) noexcept;
 std::string QueryColocatedProfileDirectoryForTests();
+std::string QueryActiveProfileIdForTests() noexcept;
 size_t QueryTrackedModuleCountForTests() noexcept;
 size_t QueryTrackedPipelineCountForTests() noexcept;
 
