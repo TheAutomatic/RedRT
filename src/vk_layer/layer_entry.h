@@ -76,6 +76,7 @@ bool QueryPhysPromisedWave32ForTests(VkInstance instance, VkPhysicalDevice phys)
 bool QueryDevicePromisedWave32ForTests(VkDevice device) noexcept;
 std::string QueryColocatedProfileDirectoryForTests();
 std::string QueryActiveProfileIdForTests() noexcept;
+std::string QueryPhysResolvedProfileIdForTests(VkInstance instance, VkPhysicalDevice phys) noexcept;
 size_t QueryTrackedModuleCountForTests() noexcept;
 size_t QueryTrackedPipelineCountForTests() noexcept;
 

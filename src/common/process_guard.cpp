@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <limits>
 #include <string_view>
 #include <unordered_set>
 
@@ -18,6 +19,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #else
+#include <sys/types.h>
 #include <unistd.h>
 #endif
 
@@ -281,13 +283,14 @@ void ExtractPrintableStringsBounded(const std::vector<uint8_t>& bytes, std::stri
     }
 }
 
-bool ReadFileRangeBounded(FILE* f, long offset, size_t size, size_t max_size,
+bool ReadFileRangeBounded(FILE* f, uint64_t offset, size_t size, size_t max_size,
                           std::vector<uint8_t>& out) {
-    if (!f || offset < 0 || size == 0 || max_size == 0) {
+    if (!f || size == 0 || max_size == 0 ||
+        offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) {
         return false;
     }
     size = std::min(size, max_size);
-    if (std::fseek(f, offset, SEEK_SET) != 0) {
+    if (fseeko(f, static_cast<off_t>(offset), SEEK_SET) != 0) {
         return false;
     }
     out.resize(size);
@@ -446,22 +449,26 @@ std::string QueryPeFingerprintStringsPortable(const std::string& path) {
     if (pe_off == 0 || pe_off > 64u * 1024u * 1024u) {
         return {};
     }
+    const auto max_off = static_cast<uint64_t>(std::numeric_limits<off_t>::max());
     uint8_t pe_hdr[24] = {};
-    if (std::fseek(f, static_cast<long>(pe_off), SEEK_SET) != 0 ||
+    if (static_cast<uint64_t>(pe_off) > max_off ||
+        fseeko(f, static_cast<off_t>(pe_off), SEEK_SET) != 0 ||
         std::fread(pe_hdr, 1, sizeof(pe_hdr), f) != sizeof(pe_hdr) ||
         std::memcmp(pe_hdr, "PE\0\0", 4) != 0) {
         return {};
     }
     const uint16_t num_sections = ReadLe16(pe_hdr + 6);
     const uint16_t opt_size = ReadLe16(pe_hdr + 20);
-    const long section_table =
-        static_cast<long>(pe_off) + 24L + static_cast<long>(opt_size);
+    const uint64_t section_table =
+        static_cast<uint64_t>(pe_off) + 24u + static_cast<uint64_t>(opt_size);
 
     std::vector<uint8_t> payload;
     constexpr size_t kMaxResourceBytes = 8u * 1024u * 1024u;
     for (uint16_t i = 0; i < num_sections && i < 256; ++i) {
+        const uint64_t entry_off = section_table + static_cast<uint64_t>(i) * 40u;
         uint8_t sh[40] = {};
-        if (std::fseek(f, section_table + static_cast<long>(i) * 40L, SEEK_SET) != 0 ||
+        if (entry_off > max_off ||
+            fseeko(f, static_cast<off_t>(entry_off), SEEK_SET) != 0 ||
             std::fread(sh, 1, sizeof(sh), f) != sizeof(sh)) {
             break;
         }
@@ -471,22 +478,24 @@ std::string QueryPeFingerprintStringsPortable(const std::string& path) {
         const uint32_t raw_size = ReadLe32(sh + 16);
         const uint32_t raw_ptr = ReadLe32(sh + 20);
         if (raw_size > 0 &&
-            ReadFileRangeBounded(f, static_cast<long>(raw_ptr), raw_size,
+            ReadFileRangeBounded(f, static_cast<uint64_t>(raw_ptr), raw_size,
                                  kMaxResourceBytes, payload)) {
             break;
         }
     }
+    // Fallback: when a PE image has no readable .rsrc section, scan a bounded 4 MiB head
+    // prefix for printable fingerprint strings (mirrors dxvk-remix lookups loosely).
     if (payload.empty()) {
-        if (std::fseek(f, 0, SEEK_END) != 0) {
+        if (fseeko(f, 0, SEEK_END) != 0) {
             return {};
         }
-        const long file_size = std::ftell(f);
+        const off_t file_size = ftello(f);
         if (file_size <= 0) {
             return {};
         }
         const size_t take = static_cast<size_t>(
-            std::min<long>(file_size, static_cast<long>(4u * 1024u * 1024u)));
-        ReadFileRangeBounded(f, 0, take, take, payload);
+            std::min<uint64_t>(static_cast<uint64_t>(file_size), 4u * 1024u * 1024u));
+        ReadFileRangeBounded(f, 0u, take, take, payload);
     }
     if (payload.empty()) {
         return {};
