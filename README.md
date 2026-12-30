@@ -78,7 +78,7 @@ Mesa RADV defaults to `subgroupSize = 64` on RDNA 2 / 3 / 3.5 / 4 (`min = 32, ma
    sh ./uninstall_user_layer.sh            # add --purge to also delete ~/.config/redrt/
    ```
 
-> The bundled RTX Remix profile's Wave32 driver range is for AMD Adrenalin, not Mesa RADV. On RADV, Wave32 reporting requires a custom profile with `driver_family = "mesa_radv"` and a verified Mesa version range. The Linux **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** can still be used with Mesa RADV and OpenRR for Ray Reconstruction. For Flatpak Steam containers, use host Steam/native Vulkan paths or expose `~/.local/share/redrt` and `~/.local/share/vulkan/implicit_layer.d` via `--filesystem`.
+> The release bundle includes `profiles/rtx-remix-universal-radv.toml` (`driver_family = "mesa_radv"`, Mesa RADV `26.3.3–26.99.99`; verified on RX 7600 XT / RDNA 3 with Mesa 26.3.3: `subgroupSize=64 -> 32` and `vkCreateDevice` succeeds). It coexists with the Adrenalin `rtx-remix-universal.toml` and the layer picks the driver-compatible profile automatically, so RADV users do not need a custom profile. The Linux process snapshot also scans `/proc/self/maps` for `d3d9.dll` / `remixbridge.dll` and reads `d3d9.dll` PE `.rsrc` fingerprints for Proton/DXVK-Remix. The Linux **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** can still be used with Mesa RADV and OpenRR for Ray Reconstruction. For Flatpak Steam containers, use host Steam/native Vulkan paths or expose `~/.local/share/redrt` and `~/.local/share/vulkan/implicit_layer.d` via `--filesystem`.
 
 ---
 

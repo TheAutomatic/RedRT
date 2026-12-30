@@ -165,6 +165,8 @@ struct P2MockIcd {
     P2MockHandle phys_obj{nullptr, 10};
     P2MockHandle dev_obj{nullptr, 100};
 
+    VkDriverId driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;
+    std::string driver_info = "26.10.0";
     bool last_dev_enabled_ssc = false;
     bool last_dev_enabled_full = false;
     bool last_dev_modified_pnext = false;
@@ -229,6 +231,15 @@ VKAPI_ATTR void VKAPI_CALL P2GetPhysProps2(VkPhysicalDevice, VkPhysicalDevicePro
             ssc->maxSubgroupSize = 64u;
             ssc->maxComputeWorkgroupSubgroups = 64u;
             ssc->requiredSubgroupSizeStages = VK_SHADER_STAGE_COMPUTE_BIT;
+        } else if (cur->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
+            auto* dp = reinterpret_cast<VkPhysicalDeviceDriverProperties*>(cur);
+            dp->driverID = g_p2.driver_id;
+            const size_t copy_len =
+                g_p2.driver_info.size() < sizeof(dp->driverInfo) - 1
+                    ? g_p2.driver_info.size()
+                    : sizeof(dp->driverInfo) - 1;
+            std::memset(dp->driverInfo, 0, sizeof(dp->driverInfo));
+            std::memcpy(dp->driverInfo, g_p2.driver_info.data(), copy_len);
         }
         cur = cur->pNext;
     }
@@ -1539,6 +1550,92 @@ RDNA4_TEST(Phase2_RedRtRebrandEnvPrecedenceAndLayerProperties) {
     ResetLayerStateForTests();
     std::filesystem::remove_all(tmp_new);
     std::filesystem::remove_all(tmp_legacy);
+}
+
+RDNA4_TEST(Phase2_DriverAwareProfileSelectionPicksRadvOrAdrenalin) {
+    auto query_subgroup_size = [](VkInstance inst) -> uint32_t {
+        auto get_props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties2"));
+        EXPECT_TRUE(get_props2 != nullptr);
+        VkPhysicalDeviceSubgroupProperties sg{};
+        sg.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+        VkPhysicalDeviceProperties2 p2{};
+        p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        p2.pNext = &sg;
+        get_props2(g_p2.Phys(), &p2);
+        return sg.subgroupSize;
+    };
+    auto make_remix_snapshot = []() {
+        ProcessSnapshot snap;
+        snap.process_name = "custom_remix_game.exe";
+        snap.vk_engine_name = "DXVK_Remix";
+        ModuleInfo d3d9;
+        d3d9.name = "d3d9.dll";
+        d3d9.path = "C:\\game\\d3d9.dll";
+        snap.loaded_modules.push_back(std::move(d3d9));
+        return snap;
+    };
+
+    // 1. Mesa RADV 26.3.3 + RDNA3: both profiles match by identity, but only the RADV
+    //    profile accepts VK_DRIVER_ID_MESA_RADV and must be selected for Wave32 unlock.
+    {
+        ResetLayerStateForTests();
+        g_p2.Init();
+        g_p2.driver_id = VK_DRIVER_ID_MESA_RADV;
+        g_p2.driver_info = "Mesa 26.3.3-arch3.1";
+        SetProcessSnapshotOverrideForTests(make_remix_snapshot());
+        SetEnvOverrideForTests("REDRT_PROFILE_DIR", std::string(RDNA4_SOURCE_DIR) + "/profiles");
+        VkInstance inst = CreateP2Instance(VK_API_VERSION_1_3, "DXVK_Remix");
+        EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kActiveProfile);
+        EXPECT_EQ(query_subgroup_size(inst), 32u);
+        VkDevice dev = CreateP2Device(inst);
+        EXPECT_NE(dev, VK_NULL_HANDLE);
+        EXPECT_TRUE(g_p2.last_dev_enabled_ssc);
+        EXPECT_TRUE(g_p2.last_dev_enabled_full);
+        EXPECT_EQ(QueryActiveProfileIdForTests(),
+                  std::string("rtx-remix-universal-wave32-sparse-radv"));
+        EXPECT_TRUE(QueryPhysPromisedWave32ForTests(inst, g_p2.Phys()));
+    }
+
+    // 2. AMD proprietary Adrenalin: the Adrenalin profile must win (RADV profile rejected).
+    {
+        ResetLayerStateForTests();
+        g_p2.Init();
+        g_p2.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;
+        g_p2.driver_info = "26.11.2 (LLPC)";
+        SetProcessSnapshotOverrideForTests(make_remix_snapshot());
+        SetEnvOverrideForTests("REDRT_PROFILE_DIR", std::string(RDNA4_SOURCE_DIR) + "/profiles");
+        VkInstance inst = CreateP2Instance(VK_API_VERSION_1_3, "DXVK_Remix");
+        EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kActiveProfile);
+        EXPECT_EQ(query_subgroup_size(inst), 32u);
+        VkDevice dev = CreateP2Device(inst);
+        EXPECT_NE(dev, VK_NULL_HANDLE);
+        EXPECT_TRUE(g_p2.last_dev_enabled_ssc);
+        EXPECT_TRUE(g_p2.last_dev_enabled_full);
+        EXPECT_EQ(QueryActiveProfileIdForTests(),
+                  std::string("rtx-remix-universal-wave32-sparse"));
+    }
+
+    // 3. Mesa RADV below the verified RADV range (26.3.2): no driver-compatible profile
+    //    remains, so the layer must stay safe passthrough (no broken promise / no spoof).
+    {
+        ResetLayerStateForTests();
+        g_p2.Init();
+        g_p2.driver_id = VK_DRIVER_ID_MESA_RADV;
+        g_p2.driver_info = "Mesa 26.3.2-arch1.1";
+        SetProcessSnapshotOverrideForTests(make_remix_snapshot());
+        SetEnvOverrideForTests("REDRT_PROFILE_DIR", std::string(RDNA4_SOURCE_DIR) + "/profiles");
+        VkInstance inst = CreateP2Instance(VK_API_VERSION_1_3, "DXVK_Remix");
+        EXPECT_EQ(QueryRuntimeModeForTests(), LayerRuntimeMode::kActiveProfile);
+        EXPECT_EQ(query_subgroup_size(inst), 64u);
+        VkDevice dev = CreateP2Device(inst);
+        EXPECT_NE(dev, VK_NULL_HANDLE);
+        EXPECT_FALSE(g_p2.last_dev_enabled_ssc);
+        EXPECT_FALSE(g_p2.last_dev_enabled_full);
+        EXPECT_FALSE(QueryPhysPromisedWave32ForTests(inst, g_p2.Phys()));
+    }
+
+    ResetLayerStateForTests();
 }
 
 RDNA4_TEST(Phase2_LateRemixMatchDoesNotChangeExistingDevice) {

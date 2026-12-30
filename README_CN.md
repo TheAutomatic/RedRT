@@ -78,7 +78,7 @@ Mesa RADV 在 RDNA 2 / 3 / 3.5 / 4 上同样默认回报 `subgroupSize = 64`（`
    sh ./uninstall_user_layer.sh            # 加 --purge 可一并清除 ~/.config/redrt/ 诊断配置与日志
    ```
 
-> 内置 RTX Remix 配置的 Wave32 驱动范围仅适用于 AMD Adrenalin，不适用于 Mesa RADV。要在 RADV 上回报 Wave32，需使用设有 `driver_family = "mesa_radv"` 和已验证 Mesa 版本范围的自定义配置。光追重建仍可使用 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** 的 Linux 版搭配 Mesa RADV 和 OpenRR。Flatpak 版 Steam 若走容器沙盒，需先将 `~/.local/share/redrt` 与 `~/.local/share/vulkan/implicit_layer.d` 纳入权限或改用原生系统包版 Steam。
+> 发布包内置 `profiles/rtx-remix-universal-radv.toml`（`driver_family = "mesa_radv"`，Mesa RADV `26.3.3–26.99.99`，已在 RX 7600 XT / RDNA 3 + Mesa 26.3.3 实机验证 `subgroupSize=64 -> 32` 与 `vkCreateDevice` 成功），与 Adrenalin 版 `rtx-remix-universal.toml` 共存，由层按探测到的驱动家族自动选择；RADV 用户无需再手写自定义配置。Linux 进程快照也会扫描 `/proc/self/maps` 识别 `d3d9.dll` / `remixbridge.dll` 并读取 `d3d9.dll` PE `.rsrc` 指纹，兼容 Proton/DXVK-Remix。光追重建仍可使用 **[OptiScaler NR Launcher](https://github.com/TheAutomatic/dlss-5-amd-project)** 的 Linux 版搭配 Mesa RADV 和 OpenRR。Flatpak 版 Steam 若走容器沙盒，需先将 `~/.local/share/redrt` 与 `~/.local/share/vulkan/implicit_layer.d` 纳入权限或改用原生系统包版 Steam。
 
 ---
 
