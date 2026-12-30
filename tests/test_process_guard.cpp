@@ -2,6 +2,14 @@
 
 #include "common/process_guard.h"
 
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
 using namespace rdna4;
 
 namespace {
@@ -185,4 +193,123 @@ RDNA4_TEST(ProcessGuard_ResolvesLinuxWineProtonProcessName) {
         EXPECT_EQ(d.status, GuardStatus::kProfileMatched);
         EXPECT_EQ(d.matched_profile_id, universal.profile_id);
     }
+}
+
+RDNA4_TEST(ProcessGuard_ParsesLinuxProcMapsModulesForRemix) {
+    const std::string maps =
+        "55a0-55a1 r-xp 00000000 08:01 1234 /opt/game/PortalRTX/hl2.exe\n"
+        "7f00-7f01 r-xp 00000000 08:01 1235 /opt/game/My Games/Portal RTX/bin/d3d9.dll\n"
+        "7f01-7f02 rw-p 00001000 08:01 1235 /opt/game/My Games/Portal RTX/bin/d3d9.dll\n"
+        "7f02-7f03 r-xp 00000000 08:01 1236 /home/user/game/remix-sdk/remixbridge.dll (deleted)\n"
+        "7f03-7f04 rw-p 00000000 00:00 0 [heap]\n"
+        "7f04-7f05 r-xp 00000000 00:00 0 /memfd:test (deleted)\n";
+    std::vector<ModuleInfo> mods;
+    PopulateModulesFromLinuxProcMaps(maps, mods);
+
+    size_t d3d9_count = 0;
+    bool saw_bridge = false;
+    for (const auto& m : mods) {
+        if (m.name == "d3d9.dll") {
+            ++d3d9_count;
+            EXPECT_EQ(m.path, std::string("/opt/game/My Games/Portal RTX/bin/d3d9.dll"));
+        }
+        if (m.name == "remixbridge.dll") {
+            saw_bridge = true;
+            EXPECT_EQ(m.path, std::string("/home/user/game/remix-sdk/remixbridge.dll"));
+        }
+    }
+    EXPECT_EQ(d3d9_count, size_t{1});
+    EXPECT_TRUE(saw_bridge);
+
+    ProfileMatchRule universal;
+    universal.profile_id = "rtx-remix-universal-wave32-sparse";
+    universal.match_processes = {"*"};
+    universal.match_any_modules = {"remixbridge.dll", "NvRemixBridge.exe"};
+    universal.match_module = "d3d9.dll";
+    universal.match_module_fingerprints = {"DXVK_Remix", "dxvk-remix"};
+
+    ProcessSnapshot snap;
+    snap.process_name = "custom_remix_game.exe";
+    snap.loaded_modules = mods;
+    const auto decision = EvaluateProcessGuard(snap, {universal});
+    EXPECT_EQ(decision.status, GuardStatus::kProfileMatched);
+    EXPECT_EQ(decision.matched_profile_id, universal.profile_id);
+}
+
+RDNA4_TEST(ProcessGuard_LinuxPeFingerprintExtractionForD3d9) {
+    auto put_le32 = [](std::vector<uint8_t>& buf, size_t off, uint32_t v) {
+        buf[off] = static_cast<uint8_t>(v & 0xFF);
+        buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+        buf[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+        buf[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+    };
+    const std::string marker = "DXVK_Remix remix-main+a00da12a";
+    std::vector<uint8_t> rsrc;
+    for (char ch : marker) {
+        rsrc.push_back(static_cast<uint8_t>(ch));
+        rsrc.push_back(0);
+    }
+    rsrc.push_back(0);
+    rsrc.push_back(0);
+
+    const size_t raw_ptr = 0xB0;
+    const size_t rsrc_size = rsrc.size();
+    std::vector<uint8_t> pe(raw_ptr + rsrc_size, 0);
+    pe[0] = 'M';
+    pe[1] = 'Z';
+    put_le32(pe, 0x3C, 0x40);
+    std::memcpy(pe.data() + 0x40, "PE\0\0", 4);
+    pe[0x46] = 1;  // NumberOfSections
+    std::memcpy(pe.data() + 0x58, ".rsrc", 5);
+    put_le32(pe, 0x58 + 16, static_cast<uint32_t>(rsrc_size));
+    put_le32(pe, 0x58 + 20, static_cast<uint32_t>(raw_ptr));
+    std::memcpy(pe.data() + raw_ptr, rsrc.data(), rsrc.size());
+
+    const std::string path = "/tmp/rdna4_test_fingerprint_d3d9.dll";
+    {
+        std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+        EXPECT_TRUE(static_cast<bool>(ofs));
+        ofs.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
+    }
+
+    const std::string strings = QueryPeFingerprintStringsPortable(path);
+    EXPECT_TRUE(strings.find("DXVK_Remix") != std::string::npos);
+    EXPECT_TRUE(strings.find("remix-main+a00da12a") != std::string::npos);
+
+    std::vector<ModuleInfo> mods;
+    PopulateModulesFromLinuxProcMaps(
+        "7f00-7f01 r-xp 00000000 08:01 1235 " + path + "\n", mods);
+    EXPECT_EQ(mods.size(), size_t{1});
+    EXPECT_EQ(mods[0].name, std::string("rdna4_test_fingerprint_d3d9.dll"));
+
+    std::filesystem::create_directories("/tmp/rdna4_test_pe");
+    const std::string d3d9_path = "/tmp/rdna4_test_pe/d3d9.dll";
+    {
+        std::ofstream ofs(d3d9_path, std::ios::binary | std::ios::trunc);
+        EXPECT_TRUE(static_cast<bool>(ofs));
+        ofs.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
+    }
+    mods.clear();
+    PopulateModulesFromLinuxProcMaps(
+        "7f00-7f01 r-xp 00000000 08:01 1235 " + d3d9_path + "\n", mods);
+    EXPECT_EQ(mods.size(), size_t{1});
+    EXPECT_EQ(mods[0].name, std::string("d3d9.dll"));
+    EXPECT_TRUE(mods[0].version_info.find("DXVK_Remix") != std::string::npos);
+
+    ProfileMatchRule remix;
+    remix.profile_id = "rtx-remix-universal-wave32-sparse";
+    remix.match_processes = {"*"};
+    remix.match_any_modules = {"remixbridge.dll"};
+    remix.match_module = "d3d9.dll";
+    remix.match_module_fingerprints = {"dxvk-remix", "DXVK_Remix"};
+    ProcessSnapshot snap;
+    snap.process_name = "hl2.exe";
+    snap.loaded_modules = mods;
+    const auto decision = EvaluateProcessGuard(snap, {remix});
+    EXPECT_EQ(decision.status, GuardStatus::kProfileMatched);
+    EXPECT_EQ(decision.matched_profile_id, remix.profile_id);
+
+    std::remove(path.c_str());
+    std::remove(d3d9_path.c_str());
+    std::filesystem::remove_all("/tmp/rdna4_test_pe");
 }

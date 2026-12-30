@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <unordered_set>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -215,8 +216,103 @@ std::string ReadProcSelfCmdlineBounded() {
     std::fclose(f);
     return out;
 }
-#endif
 
+uint16_t ReadLe16(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>(static_cast<uint16_t>(p[0]) |
+                                 (static_cast<uint16_t>(p[1]) << 8));
+}
+
+uint32_t ReadLe32(const uint8_t* p) noexcept {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+void AppendBoundedToken(std::string& out, const char* data, size_t len, size_t max_bytes) {
+    if (len == 0 || out.size() >= max_bytes) {
+        return;
+    }
+    const size_t avail = max_bytes - out.size();
+    const size_t take = std::min(len, avail > 1 ? avail - 1 : 0);
+    if (take == 0) {
+        return;
+    }
+    out.append(data, take);
+    out.push_back(' ');
+}
+
+void ExtractPrintableStringsBounded(const std::vector<uint8_t>& bytes, std::string& out,
+                                    size_t max_bytes) {
+    const size_t len = bytes.size();
+    const uint8_t* data = bytes.data();
+    // UTF-16LE runs (RT_VERSION StringFileInfo values such as "DXVK_Remix").
+    for (size_t i = 0; i + 1 < len && out.size() < max_bytes;) {
+        if (data[i] >= 0x20 && data[i] <= 0x7E && data[i + 1] == 0x00) {
+            size_t j = i;
+            std::string token;
+            while (j + 1 < len && data[j] >= 0x20 && data[j] <= 0x7E && data[j + 1] == 0x00) {
+                token.push_back(static_cast<char>(data[j]));
+                j += 2;
+            }
+            if (token.size() >= 4) {
+                AppendBoundedToken(out, token.data(), token.size(), max_bytes);
+            }
+            i = (j > i) ? j : i + 2;
+        } else {
+            ++i;
+        }
+    }
+    // ASCII runs (some non-resource markers / PE comments).
+    for (size_t i = 0; i < len && out.size() < max_bytes;) {
+        if (data[i] >= 0x20 && data[i] <= 0x7E) {
+            size_t j = i;
+            while (j < len && data[j] >= 0x20 && data[j] <= 0x7E) {
+                ++j;
+            }
+            if (j - i >= 4) {
+                AppendBoundedToken(out, reinterpret_cast<const char*>(data + i), j - i, max_bytes);
+            }
+            i = j;
+        } else {
+            ++i;
+        }
+    }
+}
+
+bool ReadFileRangeBounded(FILE* f, long offset, size_t size, size_t max_size,
+                          std::vector<uint8_t>& out) {
+    if (!f || offset < 0 || size == 0 || max_size == 0) {
+        return false;
+    }
+    size = std::min(size, max_size);
+    if (std::fseek(f, offset, SEEK_SET) != 0) {
+        return false;
+    }
+    out.resize(size);
+    const size_t got = std::fread(out.data(), 1, size, f);
+    out.resize(got);
+    return got > 0;
+}
+
+std::string ReadProcSelfMapsBounded() {
+    FILE* f = std::fopen("/proc/self/maps", "rb");
+    if (!f) {
+        return {};
+    }
+    std::string out;
+    constexpr size_t kMaxBytes = 4u * 1024u * 1024u;
+    char buf[4096];
+    while (out.size() < kMaxBytes) {
+        const size_t want = std::min(sizeof(buf), kMaxBytes - out.size());
+        const size_t n = std::fread(buf, 1, want, f);
+        if (n == 0) {
+            break;
+        }
+        out.append(buf, n);
+    }
+    std::fclose(f);
+    return out;
+}
+#endif
 }  // namespace
 
 std::string NormalizeBasename(const std::string& path) {
@@ -249,6 +345,153 @@ std::string ResolveLinuxProcessName(const std::string& exe_path,
     }
     return exe_base;
 }
+
+#if !defined(_WIN32)
+void PopulateModulesFromLinuxProcMaps(const std::string& maps_text,
+                                      std::vector<ModuleInfo>& out) {
+    std::unordered_set<std::string> seen_paths;
+    constexpr size_t kMaxModules = 1024;
+    constexpr size_t kMaxPathBytes = 4096;
+    size_t start = 0;
+    while (start < maps_text.size() && out.size() < kMaxModules) {
+        size_t end = maps_text.find('\n', start);
+        if (end == std::string::npos) {
+            end = maps_text.size();
+        }
+        std::string line = maps_text.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        // Format: address perms offset dev inode [pathname]
+        size_t pos = 0;
+        int fields = 0;
+        while (fields < 5) {
+            while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) {
+                ++pos;
+            }
+            if (pos >= line.size()) {
+                break;
+            }
+            while (pos < line.size() && line[pos] != ' ' && line[pos] != '\t') {
+                ++pos;
+            }
+            ++fields;
+        }
+        if (fields < 5) {
+            continue;
+        }
+        while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) {
+            ++pos;
+        }
+        if (pos >= line.size()) {
+            continue;
+        }
+        std::string path = line.substr(pos);
+        while (!path.empty() && (path.back() == ' ' || path.back() == '\t')) {
+            path.pop_back();
+        }
+        static constexpr char kDeletedSuffix[] = " (deleted)";
+        constexpr size_t kDeletedLen = sizeof(kDeletedSuffix) - 1;
+        if (path.size() > kDeletedLen &&
+            path.compare(path.size() - kDeletedLen, kDeletedLen, kDeletedSuffix) == 0) {
+            path.resize(path.size() - kDeletedLen);
+        }
+        if (path.empty() || path[0] != '/' || path.size() > kMaxPathBytes) {
+            continue;
+        }
+        if (!seen_paths.insert(path).second) {
+            continue;
+        }
+        ModuleInfo info;
+        info.path = path;
+        info.name = NormalizeBasename(path);
+        if (info.name.empty()) {
+            continue;
+        }
+        if (info.name == "d3d9.dll") {
+            info.version_info = QueryPeFingerprintStringsPortable(path);
+        }
+        out.push_back(std::move(info));
+    }
+}
+
+std::string QueryPeFingerprintStringsPortable(const std::string& path) {
+    if (path.empty()) {
+        return {};
+    }
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) {
+        return {};
+    }
+    struct FileCloser {
+        FILE* fp;
+        ~FileCloser() {
+            if (fp) {
+                std::fclose(fp);
+            }
+        }
+    } closer{f};
+
+    uint8_t dos[64] = {};
+    if (std::fread(dos, 1, sizeof(dos), f) != sizeof(dos) || dos[0] != 'M' || dos[1] != 'Z') {
+        return {};
+    }
+    const uint32_t pe_off = ReadLe32(dos + 0x3C);
+    if (pe_off == 0 || pe_off > 64u * 1024u * 1024u) {
+        return {};
+    }
+    uint8_t pe_hdr[24] = {};
+    if (std::fseek(f, static_cast<long>(pe_off), SEEK_SET) != 0 ||
+        std::fread(pe_hdr, 1, sizeof(pe_hdr), f) != sizeof(pe_hdr) ||
+        std::memcmp(pe_hdr, "PE\0\0", 4) != 0) {
+        return {};
+    }
+    const uint16_t num_sections = ReadLe16(pe_hdr + 6);
+    const uint16_t opt_size = ReadLe16(pe_hdr + 20);
+    const long section_table =
+        static_cast<long>(pe_off) + 24L + static_cast<long>(opt_size);
+
+    std::vector<uint8_t> payload;
+    constexpr size_t kMaxResourceBytes = 8u * 1024u * 1024u;
+    for (uint16_t i = 0; i < num_sections && i < 256; ++i) {
+        uint8_t sh[40] = {};
+        if (std::fseek(f, section_table + static_cast<long>(i) * 40L, SEEK_SET) != 0 ||
+            std::fread(sh, 1, sizeof(sh), f) != sizeof(sh)) {
+            break;
+        }
+        if (std::memcmp(sh, ".rsrc", 5) != 0) {
+            continue;
+        }
+        const uint32_t raw_size = ReadLe32(sh + 16);
+        const uint32_t raw_ptr = ReadLe32(sh + 20);
+        if (raw_size > 0 &&
+            ReadFileRangeBounded(f, static_cast<long>(raw_ptr), raw_size,
+                                 kMaxResourceBytes, payload)) {
+            break;
+        }
+    }
+    if (payload.empty()) {
+        if (std::fseek(f, 0, SEEK_END) != 0) {
+            return {};
+        }
+        const long file_size = std::ftell(f);
+        if (file_size <= 0) {
+            return {};
+        }
+        const size_t take = static_cast<size_t>(
+            std::min<long>(file_size, static_cast<long>(4u * 1024u * 1024u)));
+        ReadFileRangeBounded(f, 0, take, take, payload);
+    }
+    if (payload.empty()) {
+        return {};
+    }
+    std::string strings;
+    strings.reserve(512);
+    ExtractPrintableStringsBounded(payload, strings, 256u * 1024u);
+    return strings;
+}
+#endif
 
 GuardDecision EvaluateProcessGuard(const ProcessSnapshot& snapshot,
                                    const std::vector<ProfileMatchRule>& rules) {
@@ -431,6 +674,7 @@ ProcessSnapshot CaptureCurrentProcessSnapshot() {
                 ResolveLinuxProcessName(snap.process_path, ReadProcSelfCmdlineBounded());
         }
     }
+    PopulateModulesFromLinuxProcMaps(ReadProcSelfMapsBounded(), snap.loaded_modules);
 #endif
     return snap;
 }

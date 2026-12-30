@@ -143,6 +143,7 @@ std::string g_vk_engine_name;
 std::string g_vk_app_name;
 GuardDecision g_guard_decision;
 std::shared_ptr<const Wave32Profile> g_active_profile;
+std::vector<std::shared_ptr<const Wave32Profile>> g_matched_profiles;
 std::optional<Wave32Profile> g_test_profile_override;
 std::optional<ProcessSnapshot> g_test_snapshot_override;
 
@@ -244,6 +245,37 @@ RuntimePolicy GetRuntimePolicy() {
     const bool audit_or_dump = g_runtime_mode != LayerRuntimeMode::kDisabledPassthrough &&
                                (g_audit_enabled || g_dump_enabled);
     return {active ? g_active_profile : nullptr, g_runtime_mode, audit_or_dump};
+}
+
+// Selects the first matched profile whose driver_family/version range accepts the probed
+// device. This lets Adrenalin and Mesa RADV profiles coexist for the same Remix identity.
+std::shared_ptr<const Wave32Profile> ResolveDriverCompatibleProfile(const PhysDevCaps& caps) {
+    std::shared_ptr<const Wave32Profile> chosen;
+    bool changed = false;
+    {
+        WriteGuard guard(g_guard_lock);
+        if (!g_matched_profiles.empty()) {
+            for (const auto& candidate : g_matched_profiles) {
+                if (candidate && IsDriverInProfileRange(*candidate, caps)) {
+                    chosen = candidate;
+                    break;
+                }
+            }
+        } else if (g_active_profile && IsDriverInProfileRange(*g_active_profile, caps)) {
+            chosen = g_active_profile;
+        }
+        if (chosen && g_active_profile != chosen) {
+            g_active_profile = chosen;
+            changed = true;
+        }
+    }
+    if (changed) {
+        LogMessage("INFO",
+                   "selected driver-compatible profile=%s (driver_id=%d, family=%s)",
+                   chosen->profile_id.c_str(), static_cast<int>(caps.driver_id),
+                   chosen->driver_family.c_str());
+    }
+    return chosen;
 }
 
 std::string GetCachedProcessName() {
@@ -501,6 +533,7 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
     const bool first_eval = !g_guard_evaluated;
     g_guard_evaluated = true;
     g_active_profile.reset();
+    g_matched_profiles.clear();
     g_audit_enabled = false;
     g_dump_enabled = false;
     g_explicit_profile_env_was_set = false;
@@ -586,6 +619,7 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
         if (g_guard_decision.status == GuardStatus::kProfileMatched && loaded.profile.enabled) {
             g_active_profile =
                 std::make_shared<Wave32Profile>(ConvertLoadedProfileToWave32Profile(loaded.profile));
+            g_matched_profiles = {g_active_profile};
             g_runtime_mode = LayerRuntimeMode::kActiveProfile;
             LogMessage("INFO",
                        "process=%s matched explicit TOML profile=%s (path=%s, backend=%s, "
@@ -613,6 +647,7 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
         g_guard_decision.status = GuardStatus::kProfileMatched;
         g_guard_decision.matched_profile_id = g_test_profile_override->profile_id;
         g_active_profile = std::make_shared<Wave32Profile>(*g_test_profile_override);
+        g_matched_profiles = {g_active_profile};
         g_runtime_mode = LayerRuntimeMode::kActiveProfile;
         return;
     }
@@ -642,16 +677,28 @@ void EnsureProcessGuardEvaluated(bool allow_reeval_if_unmatched = false) noexcep
     for (const auto& p : profiles) {
         rules.push_back(p.match_rule);
     }
+    (void)rules;
 
-    g_guard_decision = EvaluateProcessGuard(snap, rules);
-    if (g_guard_decision.status == GuardStatus::kProfileMatched) {
-        for (const auto& p : profiles) {
-            if (p.profile_id == g_guard_decision.matched_profile_id && p.enabled) {
-                g_active_profile = std::make_shared<Wave32Profile>(p);
-                g_runtime_mode = LayerRuntimeMode::kActiveProfile;
-                break;
-            }
+    // Keep every matching profile (e.g., Adrenalin + Mesa RADV variants with different
+    // driver_family ranges) so the driver-compatible one is picked after caps are probed.
+    std::vector<std::shared_ptr<const Wave32Profile>> matched_profiles;
+    for (const auto& p : profiles) {
+        if (!p.enabled) {
+            continue;
         }
+        const GuardDecision gd = EvaluateProcessGuard(snap, {p.match_rule});
+        if (gd.status == GuardStatus::kProfileMatched &&
+            gd.matched_profile_id == p.profile_id) {
+            matched_profiles.push_back(std::make_shared<Wave32Profile>(p));
+        }
+    }
+    if (!matched_profiles.empty()) {
+        g_matched_profiles = std::move(matched_profiles);
+        g_active_profile = g_matched_profiles.front();
+        g_runtime_mode = LayerRuntimeMode::kActiveProfile;
+        g_guard_decision = GuardDecision{};
+        g_guard_decision.status = GuardStatus::kProfileMatched;
+        g_guard_decision.matched_profile_id = g_active_profile->profile_id;
     }
 
     if (g_active_profile) {
@@ -951,8 +998,8 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     if (!pProperties || !pProperties->pNext) {
         return;
     }
-    const auto profile = GetRuntimePolicy().profile;
-    if (!profile || !profile->enabled || !profile->report_subgroup_size_32) {
+    const auto initial_profile = GetRuntimePolicy().profile;
+    if (!initial_profile || !initial_profile->enabled || !initial_profile->report_subgroup_size_32) {
         return;
     }
 
@@ -983,9 +1030,15 @@ void HandleGetPhysicalDeviceProperties2PostDownstream(const InstanceDispatch& ta
     }
 
     const PhysDevCaps caps = ProbeAndCachePhysicalDeviceCaps(table, physicalDevice);
+    if (!caps.wave32_eligible) {
+        return;
+    }
+    const auto profile = ResolveDriverCompatibleProfile(caps);
+    if (!profile || !profile->enabled || !profile->report_subgroup_size_32) {
+        return;
+    }
     bool first_time = false;
-    if (!caps.wave32_eligible || !IsDriverInProfileRange(*profile, caps) ||
-        !TryPromiseWave32(table.instance, physicalDevice, first_time)) {
+    if (!TryPromiseWave32(table.instance, physicalDevice, first_time)) {
         return;
     }
 
@@ -1254,15 +1307,17 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physicalDevice
 
     const bool had_phys_promise =
         have_inst && BeginPhysicalDeviceCreate(owning_instance, physicalDevice);
-    const auto policy = GetRuntimePolicy();
+    RuntimePolicy policy = GetRuntimePolicy();
+    const VkDeviceCreateInfo* submitted_ci = pCreateInfo;
+    DeviceCreateRewritePlan plan;
+    const PhysDevCaps caps = have_inst && policy.profile && policy.profile->enabled
+        ? ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice) : PhysDevCaps{};
+    if (have_inst && policy.profile && policy.profile->enabled) {
+        policy.profile = ResolveDriverCompatibleProfile(caps);
+    }
     const auto& profile = policy.profile;
     bool phys_promised =
         had_phys_promise && profile && profile->enabled;
-
-    const VkDeviceCreateInfo* submitted_ci = pCreateInfo;
-    DeviceCreateRewritePlan plan;
-    const PhysDevCaps caps = have_inst && profile && profile->enabled
-        ? ProbeAndCachePhysicalDeviceCaps(inst_table, physicalDevice) : PhysDevCaps{};
     bool used_wave32_plan = false;
 
     if (phys_promised) {
@@ -2079,6 +2134,7 @@ void ResetLayerStateForTests() noexcept {
         g_vk_app_name.clear();
         g_guard_decision = GuardDecision{};
         g_active_profile.reset();
+        g_matched_profiles.clear();
         g_test_profile_override.reset();
         g_test_snapshot_override.reset();
         g_diag_config = DiagConfig{};
@@ -2108,6 +2164,7 @@ void SetTestProfileOverrideForTests(std::optional<Wave32Profile> profile) {
     g_runtime_mode = LayerRuntimeMode::kDefaultPassthrough;
     g_guard_decision = GuardDecision{};
     g_active_profile.reset();
+    g_matched_profiles.clear();
 }
 
 void SetProcessSnapshotOverrideForTests(std::optional<ProcessSnapshot> snapshot) {
@@ -2118,6 +2175,7 @@ void SetProcessSnapshotOverrideForTests(std::optional<ProcessSnapshot> snapshot)
     g_runtime_mode = LayerRuntimeMode::kDefaultPassthrough;
     g_guard_decision = GuardDecision{};
     g_active_profile.reset();
+    g_matched_profiles.clear();
 }
 
 LayerRuntimeMode QueryRuntimeModeForTests() noexcept {
@@ -2136,6 +2194,11 @@ bool QueryDevicePromisedWave32ForTests(VkDevice device) noexcept {
 
 std::string QueryColocatedProfileDirectoryForTests() {
     return FindColocatedProfileDirectory();
+}
+
+std::string QueryActiveProfileIdForTests() noexcept {
+    ReadGuard guard(g_guard_lock);
+    return g_active_profile ? g_active_profile->profile_id : std::string();
 }
 
 size_t QueryTrackedModuleCountForTests() noexcept {
